@@ -3,7 +3,6 @@ import type { NavItem } from '@/types/content'
 
 export const primaryNav: NavItem[] = [
   { label: '首页', to: '/' },
-  { label: '生产工具', to: '/', anchor: '#features' },
   { label: '社区', to: '/store' },
   { label: '我的订单', demo: true },
 ]

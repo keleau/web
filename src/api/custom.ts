@@ -21,6 +21,10 @@ export interface UploadedReference {
 export interface CustomOrderPayload {
   productId?: string
   note?: string
+  /** 成品尺寸，例如 "7cm" / "18cm"（自定义尺寸由前端拼好单位） */
+  size?: string
+  /** 备注附件的文件 ID（图片，最多 3 个） */
+  attachmentIds?: string[]
   /** 已上传参考图的文件 ID（不是本地 File） */
   referenceIds: string[]
   /** 已上传模型文件的文件 ID（上传模型模式使用） */

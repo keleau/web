@@ -5,7 +5,6 @@ export const footerGroups: FooterGroup[] = [
   {
     title: '创作',
     links: [
-      { label: '生产工具', to: '/#features' },
       { label: '制作流程', to: '/#process' },
       { label: '定价说明' },
     ],

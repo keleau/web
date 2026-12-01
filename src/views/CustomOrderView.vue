@@ -9,6 +9,7 @@ import UploadModeSwitch from '@/components/custom/UploadModeSwitch.vue'
 import ReliefPreview from '@/components/custom/ReliefPreview.vue'
 import QstyleCard from '@/components/custom/QstyleCard.vue'
 import ModelGenerateDialog from '@/components/custom/ModelGenerateDialog.vue'
+import NoteAttachmentUploader from '@/components/custom/NoteAttachmentUploader.vue'
 import { isMockMode, submitCustomOrder, uploadModelFile, uploadReferenceImage } from '@/api/custom'
 import { useCustomFlow } from '@/composables/useCustomFlow'
 import { useModelUpload } from '@/composables/useModelUpload'
@@ -187,6 +188,50 @@ const form = reactive({
   note: '',
 })
 
+/* ---------------- 尺寸 ---------------- */
+
+/** 常用成品尺寸；CUSTOM 表示自己填 */
+const SIZE_OPTIONS = ['7cm', '8cm', '10cm', '12cm', '15cm'] as const
+const SIZE_CUSTOM = 'custom'
+const DEFAULT_SIZE: string = SIZE_OPTIONS[0]
+
+const sizeChoice = ref<string>(DEFAULT_SIZE)
+/** 自定义尺寸只存数字，单位由前端统一补 cm */
+const customSize = ref('')
+
+const isCustomSize = computed(() => sizeChoice.value === SIZE_CUSTOM)
+
+/** 最终提交的尺寸文案；自定义未填时为空，用于拦截提交 */
+const finalSize = computed(() => {
+  if (!isCustomSize.value) return sizeChoice.value
+  const value = Number(customSize.value)
+  if (!customSize.value || !Number.isFinite(value) || value <= 0) return ''
+  return `${value}cm`
+})
+
+function selectSize(value: string) {
+  sizeChoice.value = value
+}
+
+/** 只允许数字和一个小数点，避免粘进 “18cm” 后拼成 18cmcm */
+function onCustomSizeInput(raw: string) {
+  const cleaned = raw.replace(/[^\d.]/g, '').replace(/^(\d*\.\d*).*$/, '$1')
+  customSize.value = cleaned.slice(0, 5)
+}
+
+/* ---------------- 备注附件 ---------------- */
+
+const attachments = ref<ReferenceFile[]>([])
+const readyAttachments = computed(() =>
+  attachments.value.filter((item) => item.status === 'done' && item.referenceId),
+)
+const attachmentUploading = computed(
+  () => attachments.value.filter((item) => item.status === 'uploading').length,
+)
+const attachmentFailed = computed(
+  () => attachments.value.filter((item) => item.status === 'error').length,
+)
+
 const rules: FormRules = {
   name: [{ required: true, message: '请填写联系人', trigger: 'blur' }],
   phone: [
@@ -233,6 +278,26 @@ function openDialog() {
 async function handleSubmit() {
   if (!formRef.value) return
 
+  if (!finalSize.value) {
+    ElMessage.warning(isCustomSize.value ? '请填写成品尺寸，如 18cm' : '请选择尺寸')
+    return
+  }
+
+  const customValue = Number(customSize.value)
+  if (isCustomSize.value && (customValue < 3 || customValue > 40)) {
+    ElMessage.warning('自定义尺寸建议在 3–40cm 之间，特殊情况请在备注说明')
+    return
+  }
+
+  if (attachmentUploading.value > 0) {
+    ElMessage.warning('备注图片还在上传，请稍候')
+    return
+  }
+  if (attachmentFailed.value > 0) {
+    ElMessage.warning('有备注图片上传失败，请点击图片重试或移除')
+    return
+  }
+
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
@@ -250,6 +315,8 @@ async function handleSubmit() {
     const result = await submitCustomOrder({
       productId: product.value?.id,
       note: form.note.trim() || undefined,
+      size: finalSize.value,
+      attachmentIds: readyAttachments.value.map((item) => item.referenceId!),
       uploadMode: mode.value,
       referenceIds:
         mode.value === 'photo' ? readyReferences.value.map((item) => item.referenceId!) : [],
@@ -279,6 +346,9 @@ function handleClosed() {
   form.phone = ''
   form.address = ''
   form.note = ''
+  sizeChoice.value = DEFAULT_SIZE
+  customSize.value = ''
+  attachments.value = []
   resetFlow()
   uploaderRef.value?.reset()
   resetModelUpload()
@@ -620,7 +690,7 @@ function handleClosed() {
             <img :src="previewSrc" alt="参考图预览" />
             <div class="order-summary__copy">
               <p>{{ product?.title || '自定义 3D 浮雕' }}</p>
-              <span>参考图 {{ references.length }} 张</span>
+              <span>参考图 {{ references.length }} 张 · {{ finalSize || '待选尺寸' }}</span>
             </div>
           </template>
           <template v-else>
@@ -629,7 +699,7 @@ function handleClosed() {
             </span>
             <div class="order-summary__copy">
               <p>{{ modelPrimaryFile?.file.name || '自有模型' }}</p>
-              <span>模型文件 {{ modelCount }} 个 · 共 {{ modelTotalSize }}</span>
+              <span>模型文件 {{ modelCount }} 个 · 共 {{ modelTotalSize }} · {{ finalSize || '待选尺寸' }}</span>
             </div>
           </template>
         </div>
@@ -641,6 +711,52 @@ function handleClosed() {
           label-position="top"
           @submit.prevent="handleSubmit"
         >
+          <div class="order-field">
+            <span class="order-field__label">尺寸<i class="order-field__required">*</i></span>
+            <div class="size-chips" role="radiogroup" aria-label="成品尺寸">
+              <button
+                v-for="size in SIZE_OPTIONS"
+                :key="size"
+                class="size-chip"
+                :class="{ 'is-active': sizeChoice === size }"
+                type="button"
+                role="radio"
+                :aria-checked="sizeChoice === size"
+                @click="selectSize(size)"
+              >
+                {{ size }}
+              </button>
+              <button
+                class="size-chip size-chip--custom"
+                :class="{ 'is-active': isCustomSize }"
+                type="button"
+                role="radio"
+                :aria-checked="isCustomSize"
+                @click="selectSize(SIZE_CUSTOM)"
+              >
+                自定义
+              </button>
+            </div>
+
+            <div v-if="isCustomSize" class="size-custom">
+              <el-input
+                :model-value="customSize"
+                class="size-custom__input"
+                placeholder="如 18"
+                maxlength="5"
+                inputmode="decimal"
+                @update:model-value="onCustomSizeInput"
+              >
+                <template #suffix>
+                  <span class="size-custom__unit">cm</span>
+                </template>
+              </el-input>
+              <span class="size-custom__hint">建议 3–40cm，特殊尺寸请在备注说明</span>
+            </div>
+
+            <p v-else class="order-field__hint">尺寸越大，打印耗材与工期越长，最终以工坊报价为准。</p>
+          </div>
+
           <div class="order-form__row">
             <el-form-item label="联系人" prop="name">
               <el-input v-model="form.name" maxlength="20" placeholder="怎么称呼你" />
@@ -666,8 +782,16 @@ function handleClosed() {
               type="textarea"
               :rows="2"
               maxlength="200"
-              placeholder="尺寸、颜色或需要保留的细节"
+              placeholder="颜色、细节或特殊要求，例如保留胡须与项圈"
             />
+            <div class="order-note-attach">
+              <NoteAttachmentUploader
+                v-model="attachments"
+                :max="3"
+                :max-size="10"
+                :uploader="uploadReferenceImage"
+              />
+            </div>
           </el-form-item>
         </el-form>
       </div>
@@ -1183,11 +1307,27 @@ function handleClosed() {
 
 /* ---------- 下单弹窗 ---------- */
 
+:global(.el-dialog.custom-dialog) {
+  display: flex;
+  max-height: calc(100vh - 44px);
+  flex-direction: column;
+}
+
 :global(.custom-dialog) {
   --el-dialog-bg-color: #121215;
   --el-dialog-padding-primary: 22px;
   border: 1px solid var(--hairline);
   border-radius: 14px;
+}
+
+:global(.custom-dialog .el-dialog__header),
+:global(.custom-dialog .el-dialog__footer) {
+  flex-shrink: 0;
+}
+
+:global(.custom-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 :global(.custom-dialog .el-dialog__header) {
@@ -1274,6 +1414,103 @@ function handleClosed() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+/* 尺寸选择 */
+
+.order-field {
+  margin-bottom: 14px;
+}
+
+.order-field__label {
+  display: block;
+  padding-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.order-field__required {
+  margin-left: 3px;
+  color: #ff8a8a;
+  font-style: normal;
+}
+
+.size-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.size-chip {
+  min-width: 62px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    border-color 0.2s ease,
+    color 0.2s ease,
+    background 0.2s ease;
+}
+
+.size-chip:hover {
+  border-color: var(--brand-border);
+  color: var(--text-primary);
+}
+
+.size-chip.is-active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+
+.size-chip--custom {
+  min-width: 74px;
+}
+
+.size-custom {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.size-custom__input {
+  width: 168px;
+}
+
+.size-custom__input :deep(.el-input__wrapper) {
+  background: var(--surface-1);
+  box-shadow: 0 0 0 1px var(--brand-border) inset;
+}
+
+.size-custom__unit {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.size-custom__hint {
+  color: var(--text-dim);
+  font-size: 9.5px;
+  line-height: 1.6;
+}
+
+.order-field__hint {
+  margin-top: 7px;
+  color: var(--text-dim);
+  font-size: 9.5px;
+  line-height: 1.6;
+}
+
+.order-note-attach {
+  width: 100%;
+  margin-top: 10px;
 }
 
 .order-form :deep(.el-form-item) {

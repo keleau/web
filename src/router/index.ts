@@ -42,6 +42,14 @@ const router = createRouter({
       },
     },
     {
+      path: '/oauth/callback',
+      name: 'oauth-callback',
+      component: () => import('@/views/OAuthCallbackView.vue'),
+      meta: {
+        title: '登录回调｜造物工坊',
+      },
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: '/',
     },

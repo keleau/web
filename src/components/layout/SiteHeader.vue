@@ -5,9 +5,11 @@ import { Bell, Close, Menu, Service } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import BrandLogo from '@/components/common/BrandLogo.vue'
 import { getPrimaryNav } from '@/services/content'
+import { useAuthStore } from '@/stores/auth'
 import type { NavItem } from '@/types/content'
 
 const primaryNav = getPrimaryNav()
+const auth = useAuthStore()
 
 const route = useRoute()
 const router = useRouter()
@@ -45,7 +47,14 @@ function contact() {
 }
 
 function login() {
-  ElMessage.success('登录功能为演示占位，敬请期待')
+  drawerOpen.value = false
+  auth.openDialog()
+}
+
+async function signOut() {
+  drawerOpen.value = false
+  await auth.signOut()
+  ElMessage.success('已退出登录')
 }
 </script>
 
@@ -99,7 +108,29 @@ function login() {
           </div>
         </el-popover>
 
-        <button class="login-button" type="button" @click="login">登录</button>
+        <template v-if="auth.isLoggedIn">
+          <el-popover
+            placement="bottom-end"
+            :width="210"
+            trigger="click"
+            popper-class="account-popover"
+          >
+            <template #reference>
+              <button class="account-button" type="button" :aria-label="`账号：${auth.displayName}`">
+                <span class="account-avatar">{{ auth.avatarText }}</span>
+                <span class="account-name">{{ auth.displayName }}</span>
+              </button>
+            </template>
+            <div class="account-menu">
+              <strong>{{ auth.displayName }}</strong>
+              <span>{{ auth.user?.phone || auth.user?.email || '已登录' }}</span>
+              <button class="account-menu__logout" type="button" @click="signOut">
+                退出登录
+              </button>
+            </div>
+          </el-popover>
+        </template>
+        <button v-else class="login-button" type="button" @click="login">登录</button>
       </div>
     </div>
 
@@ -137,7 +168,18 @@ function login() {
           <el-icon :size="14"><Service /></el-icon>
           <span>联系我们</span>
         </button>
-        <button class="login-button" type="button" @click="login">登录</button>
+
+        <template v-if="auth.isLoggedIn">
+          <div class="drawer-account">
+            <span class="account-avatar">{{ auth.avatarText }}</span>
+            <div>
+              <strong>{{ auth.displayName }}</strong>
+              <span>{{ auth.user?.phone || auth.user?.email || '已登录' }}</span>
+            </div>
+          </div>
+          <button class="login-button" type="button" @click="signOut">退出登录</button>
+        </template>
+        <button v-else class="login-button" type="button" @click="login">登录</button>
       </div>
     </el-drawer>
   </header>
@@ -241,6 +283,102 @@ function login() {
   border-color: var(--brand-border);
   background-color: rgba(2, 155, 254, 0.1);
   color: var(--text-primary);
+}
+
+.account-button {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.account-button:hover {
+  border-color: var(--hairline-strong);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.account-avatar {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.account-name {
+  max-width: 96px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.account-menu strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.account-menu span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.account-menu__logout {
+  height: 32px;
+  margin-top: 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.account-menu__logout:hover {
+  border-color: var(--brand-border);
+  background-color: rgba(2, 155, 254, 0.1);
+  color: var(--text-primary);
+}
+
+.drawer-account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 2px 6px;
+}
+
+.drawer-account strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.drawer-account span {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .site-nav {
@@ -350,6 +488,14 @@ function login() {
 
   .drawer-foot .contact-button {
     display: inline-flex;
+  }
+
+  .account-button {
+    padding: 0 4px;
+  }
+
+  .account-name {
+    display: none;
   }
 }
 
