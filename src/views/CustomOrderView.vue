@@ -5,8 +5,11 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useRoute } from 'vue-router'
 import ReferenceUploader from '@/components/custom/ReferenceUploader.vue'
 import ReliefPreview from '@/components/custom/ReliefPreview.vue'
+import QstyleCard from '@/components/custom/QstyleCard.vue'
+import ModelGenerateDialog from '@/components/custom/ModelGenerateDialog.vue'
 import { submitCustomOrder, uploadReferenceImage } from '@/api/custom'
 import { useModelingTask } from '@/composables/useModelingTask'
+import { useQstyleTask } from '@/composables/useQstyleTask'
 import { getProductById } from '@/services/catalog'
 import type { ReferenceFile } from '@/types/upload'
 import { readStorage, STORAGE_KEYS, writeStorage } from '@/utils/storage'
@@ -46,7 +49,65 @@ const product = computed(() => {
   return getProductById(typeof id === 'string' ? id : null)
 })
 
-/* ---------------- 建模任务 ---------------- */
+/* ---------------- Q 版化 ---------------- */
+
+const qstyle = useQstyleTask({ interval: 1000 })
+
+const {
+  phase: qstylePhase,
+  progress: qstyleProgress,
+  imageUrl: qstyleImage,
+  errorMessage: qstyleError,
+  isLocal: qstyleLocal,
+  isBusy: qstyleBusy,
+  isReady: qstyleReady,
+} = qstyle
+
+/** 首张参考图既做 Q 版，也做 3D 主参考 */
+const primaryRef = computed(() => references.value[0] ?? null)
+const primaryToken = computed(() => {
+  const first = primaryRef.value
+  return first && first.referenceId ? `${first.uid}:${first.referenceId}` : ''
+})
+
+// 上传完成即自动 Q 版化；移除图片时清掉状态
+watch(
+  primaryToken,
+  (token) => {
+    const first = primaryRef.value
+    if (!token || !first?.referenceId) {
+      qstyle.cancel()
+      return
+    }
+    void qstyle.start({ file: first.file, referenceId: first.referenceId })
+  },
+  { immediate: true },
+)
+
+function handleRegenerate() {
+  const first = primaryRef.value
+  if (!first) {
+    ElMessage.warning('请先上传一张参考图')
+    return
+  }
+  if (!first.referenceId) {
+    ElMessage.warning('参考图还在上传，请稍候')
+    return
+  }
+  void qstyle.start({ file: first.file, referenceId: first.referenceId })
+}
+
+function handleUseLocal() {
+  void qstyle.useLocalPreview()
+}
+
+/** Q 版 Key 填入/清空后自动按新配置重跑一次 */
+function handleQstyleKeySaved() {
+  if (!primaryRef.value?.referenceId) return
+  void qstyle.retry()
+}
+
+/* ---------------- 3D 建模 ---------------- */
 
 const modeling = useModelingTask({
   interval: 1100,
@@ -63,19 +124,45 @@ const {
   retry: retryModeling,
 } = modeling
 
-const firstReadyId = computed(() => readyReferences.value[0]?.referenceId ?? '')
+const modelDialogVisible = ref(false)
+const modelRequesting = ref(false)
+/** 已经为哪张图弹过 3D 生成弹窗，避免反复打断 */
+const promptedUid = ref('')
 
-// 首张参考图上传完成后自动创建建模任务；移除或上传失败时取消
-watch(firstReadyId, (id) => {
-  if (!id) {
-    modeling.cancel()
+// Q 版形象出来后自动弹出「生成 3D 模型」，同一张图只弹一次
+watch(
+  [() => qstylePhase.value, () => qstyleImage.value],
+  () => {
+    if (!qstyleReady.value) return
+    const uid = primaryRef.value?.uid ?? ''
+    if (!uid || uid === promptedUid.value) return
+    promptedUid.value = uid
+    modelDialogVisible.value = true
+  },
+)
+
+/** 弹窗确认后才真正建 3D 模型，不再上传即建 */
+async function confirmModelGenerate() {
+  const first = primaryRef.value
+  if (!first?.referenceId) {
+    ElMessage.warning('参考图还未上传完成')
     return
   }
-  void modeling.start({
-    productId: product.value?.id,
-    referenceIds: [id],
-  })
-})
+
+  modelRequesting.value = true
+  try {
+    modelDialogVisible.value = false
+    await modeling.start({
+      productId: product.value?.id,
+      referenceIds: readyReferences.value.map((item) => item.referenceId!),
+      // 本地预览不上传，避免把前端生成的图当成 AI 结果回传
+      qstyleUrl: qstyleReady.value && !qstyleLocal.value ? qstyleImage.value : undefined,
+      note: '按 Q 版形象生成 3D 手办',
+    })
+  } finally {
+    modelRequesting.value = false
+  }
+}
 
 /* ---------------- 预览图 ---------------- */
 
@@ -198,6 +285,9 @@ function handleClosed() {
   form.address = ''
   form.note = ''
   modeling.cancel()
+  qstyle.cancel()
+  promptedUid.value = ''
+  modelDialogVisible.value = false
   uploaderRef.value?.reset()
 }
 </script>
@@ -209,7 +299,7 @@ function handleClosed() {
         <span class="custom-page__eyebrow">Bespoke — 定制</span>
         <h1>上传照片，生成你的 3D 模型</h1>
       </div>
-      <p>上传参考图后自动建模，满意后填写资料即可下单。</p>
+      <p>上传参考图后自动生成 Q 版形象，确认效果即可一键出 3D 模型并下单。</p>
     </div>
 
     <div class="page-section custom-layout">
@@ -228,21 +318,42 @@ function handleClosed() {
           :uploader="uploadReferenceImage"
         />
 
-        <button
-          class="btn btn--primary custom-card__cta"
-          type="button"
-          :disabled="!canSubmit || modelingBusy"
-          @click="openDialog"
-        >
-          {{ modelingBusy ? '建模中…' : uploadingCount > 0 ? '上传中…' : '生成定制方案' }}
-          <el-icon :size="14"><ArrowRight /></el-icon>
-        </button>
+        <p class="custom-card__note">
+          第一张参考图会自动生成 Q 版形象，后续几张用于补充细节。
+        </p>
       </section>
+
+      <QstyleCard
+        class="custom-card--qstyle"
+        :has-upload="hasUpload"
+        :reference-count="references.length"
+        :phase="qstylePhase"
+        :progress="qstyleProgress"
+        :image-url="qstyleImage"
+        :error-message="qstyleError"
+        :is-local="qstyleLocal"
+        :is-busy="qstyleBusy"
+        :is-ready="qstyleReady"
+        @regenerate="handleRegenerate"
+        @use-local="handleUseLocal"
+        @generate-model="modelDialogVisible = true"
+        @key-saved="handleQstyleKeySaved"
+      />
 
       <section class="custom-card custom-card--preview">
         <header class="custom-card__head">
-          <span>作品预览</span>
-          <small>{{ hasUpload ? `参考图 ${references.length} 张` : '待上传' }}</small>
+          <span>3D 模型</span>
+          <small>
+            {{
+              modelingBusy
+                ? `建模中 ${modelingProgress}%`
+                : modelingModelUrl
+                  ? '已生成'
+                  : qstyleReady
+                    ? '待生成'
+                    : '待上传'
+            }}
+          </small>
         </header>
 
         <div
@@ -274,16 +385,40 @@ function handleClosed() {
             <p>上传照片后替换为你的作品</p>
           </div>
 
-          <span v-if="previewSrc || modelingModelUrl" class="custom-preview__tag">
+          <span v-if="modelingModelUrl" class="custom-preview__tag">
             3D 模型 · 拖拽查看
+          </span>
+          <span v-else-if="previewSrc" class="custom-preview__tag is-muted">
+            {{ modelingBusy ? '正在生成 3D 模型…' : '本地浮雕预览' }}
           </span>
         </div>
 
         <p v-if="product" class="custom-preview__product">
           基于「{{ product.title }}」定制
         </p>
+
+        <button
+          class="btn btn--primary custom-card__cta"
+          type="button"
+          :disabled="!canSubmit || modelingBusy"
+          @click="openDialog"
+        >
+          {{ modelingBusy ? '建模中…' : uploadingCount > 0 ? '上传中…' : '生成定制方案' }}
+          <el-icon :size="14"><ArrowRight /></el-icon>
+        </button>
       </section>
     </div>
+
+    <ModelGenerateDialog
+      v-model="modelDialogVisible"
+      :original-preview="previewSrc"
+      :qstyle-image="qstyleImage"
+      :is-local="qstyleLocal"
+      :reference-count="readyReferences.length"
+      :product-title="product?.title"
+      :submitting="modelRequesting"
+      @confirm="confirmModelGenerate"
+    />
 
     <el-dialog
       v-model="guideVisible"
@@ -551,6 +686,13 @@ function handleClosed() {
   color: var(--sand);
 }
 
+.custom-card__note {
+  margin-top: 10px;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
 .custom-preview__state.is-error {
   display: flex;
   flex-direction: column;
@@ -624,6 +766,11 @@ function handleClosed() {
   letter-spacing: 0.04em;
   pointer-events: none;
   backdrop-filter: blur(6px);
+}
+
+.custom-preview__tag.is-muted {
+  background: rgba(9, 9, 11, 0.55);
+  color: rgba(255, 255, 255, 0.42);
 }
 
 .custom-preview__empty {
@@ -1037,15 +1184,33 @@ function handleClosed() {
   opacity: 0;
 }
 
-@media (min-width: 900px) {
+/* 平板：参考图 + Q 版并排，3D 通栏 */
+@media (min-width: 760px) {
+  .custom-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .custom-card--preview {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 桌面：参考图 → Q 版 → 3D 一条线走完 */
+@media (min-width: 1180px) {
   .custom-layout {
     flex: 1;
     align-items: stretch;
-    grid-template-columns: minmax(300px, 0.62fr) minmax(0, 1.38fr);
+    grid-template-columns:
+      minmax(268px, 0.82fr) minmax(248px, 0.72fr)
+      minmax(0, 1.42fr);
+  }
+
+  .custom-card--preview {
+    grid-column: auto;
   }
 
   .custom-card {
-    max-height: 720px;
+    max-height: 760px;
   }
 
   .custom-preview {

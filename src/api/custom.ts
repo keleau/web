@@ -7,8 +7,20 @@
 import { http } from './request'
 import { ApiError } from './error'
 import { API_ERROR_CODES } from '@/types/api'
+import {
+  getServiceKey,
+  SERVICE_KEY_HEADER,
+  type ServiceKeyName,
+} from '@/utils/serviceKeys'
 
 export const isMockMode = import.meta.env.VITE_USE_MOCK !== 'false'
+
+/** 已填写服务 Key 时随请求带给后端；未填写则走后端默认通道 */
+function keyConfig(name: ServiceKeyName) {
+  const key = getServiceKey(name)
+  if (!key) return {}
+  return { headers: { [SERVICE_KEY_HEADER[name]]: key } }
+}
 
 export type UploadProgress = (percent: number) => void
 
@@ -52,6 +64,8 @@ export interface CreateModelingTaskPayload {
   productId?: string
   referenceIds: string[]
   note?: string
+  /** 是否以 Q 版形象建模：传入 Q 版图地址，后端可直接用 Q 版图做手办化建模 */
+  qstyleUrl?: string
 }
 
 /* ---------------- mock 工具 ---------------- */
@@ -93,6 +107,54 @@ export async function uploadReferenceImage(
   return http.upload<UploadedReference>('/uploads/references', form, onProgress)
 }
 
+/* ---------------- 图片 Q 版化任务 ---------------- */
+
+export type QstyleStatus = 'queued' | 'processing' | 'succeeded' | 'failed'
+
+export interface QstyleTask {
+  taskId: string
+  status: QstyleStatus
+  /** 0–100 */
+  progress: number
+  /** Q 版化结果图地址 */
+  imageUrl?: string | null
+  errorMessage?: string | null
+}
+
+export interface CreateQstyleTaskPayload {
+  /** 已上传的原图文件 ID */
+  referenceIds: string[]
+  /** 目标风格，默认 chibi（Q 版手办） */
+  style?: 'chibi'
+  /** 额外要求，例如「保留耳朵和项圈」 */
+  prompt?: string
+}
+
+/**
+ * 创建 Q 版化任务（上传成功后自动调用）。
+ * 未接后端时直接抛错，由页面显式提示，不做静默降级。
+ */
+export async function createQstyleTask(payload: CreateQstyleTaskPayload): Promise<QstyleTask> {
+  if (!payload.referenceIds.length) {
+    throw new ApiError('请先上传至少一张参考图', API_ERROR_CODES.BAD_REQUEST)
+  }
+  return http.post<QstyleTask>('/custom/qstyle-tasks', payload, keyConfig('qstyle'))
+}
+
+/** 查询 Q 版化任务（建议 1s 轮询一次） */
+export async function getQstyleTask(taskId: string): Promise<QstyleTask> {
+  return http.get<QstyleTask>(`/custom/qstyle-tasks/${encodeURIComponent(taskId)}`, {
+    skipErrorMessage: true,
+  })
+}
+
+/** 取消 Q 版化任务，失败不影响前端状态 */
+export async function cancelQstyleTask(taskId: string): Promise<void> {
+  await http.delete<void>(`/custom/qstyle-tasks/${encodeURIComponent(taskId)}`, {
+    skipErrorMessage: true,
+  })
+}
+
 /* ---------------- 建模任务 ---------------- */
 
 /** 创建建模任务：上传完成后调用，返回 taskId 供轮询 */
@@ -114,7 +176,7 @@ export async function createModelingTask(
     return { taskId, status: 'queued', progress: 0 }
   }
 
-  return http.post<ModelingTask>('/custom/model-tasks', payload)
+  return http.post<ModelingTask>('/custom/model-tasks', payload, keyConfig('model'))
 }
 
 /** 查询建模任务状态（建议 1–2s 轮询一次） */
