@@ -34,8 +34,8 @@ function openItem(item: CommunityItem) {
 
     <div class="home-community__foot">
       <span>所有作品均由社区创作者上传，制作参数可在详情页查看。</span>
-      <RouterLink class="home-community__more" to="/community">
-        进入社区画廊
+      <RouterLink class="home-community__more" to="/store">
+        进入社区
         <el-icon :size="12"><ArrowRight /></el-icon>
       </RouterLink>
     </div>

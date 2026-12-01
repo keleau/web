@@ -47,7 +47,7 @@ function openProduct(product: ProductItem) {
     <div class="home-store__foot">
       <span>全部作品均为限量或开放版，售完不补。</span>
       <RouterLink class="home-store__more" to="/store">
-        进入产品商城 · {{ products.length }} 件
+        进入社区 · {{ products.length }} 件
         <el-icon :size="12"><ArrowRight /></el-icon>
       </RouterLink>
     </div>

@@ -23,6 +23,10 @@ export interface CustomOrderPayload {
   note?: string
   /** 已上传参考图的文件 ID（不是本地 File） */
   referenceIds: string[]
+  /** 已上传模型文件的文件 ID（上传模型模式使用） */
+  modelFileIds?: string[]
+  /** 定制入口：照片生成 / 自有模型 */
+  uploadMode?: 'photo' | 'model'
   customer: {
     name: string
     phone: string
@@ -94,6 +98,40 @@ export async function uploadReferenceImage(
   const form = new FormData()
   form.append('file', file)
   return http.upload<UploadedReference>('/uploads/references', form, onProgress)
+}
+
+/* ---------------- 模型文件上传 ---------------- */
+
+export interface UploadedModelFile {
+  id: string
+  url: string
+}
+
+let mockModelSeq = 0
+
+/**
+ * 上传单个模型文件（自有模型定制）。
+ * 支持 STL / STEP / STP / OBJ / 3MF / MATPART，全彩可传 ZIP / RAR。
+ * 前端已做格式、大小、数量校验，后端仍需再校验。
+ */
+export async function uploadModelFile(
+  file: File,
+  onProgress?: UploadProgress,
+): Promise<UploadedModelFile> {
+  if (isMockMode) {
+    const steps = [8, 34, 62, 88, 100]
+    for (const percent of steps) {
+      await wait(90 + Math.round(Math.random() * 80))
+      onProgress?.(percent)
+    }
+    mockModelSeq += 1
+    return { id: `mock-model-${Date.now()}-${mockModelSeq}`, url: '' }
+  }
+
+  const form = new FormData()
+  form.append('file', file)
+  form.append('scene', 'custom')
+  return http.upload<UploadedModelFile>('/uploads/models', form, onProgress)
 }
 
 /* ---------------- 图片 Q 版化任务 ---------------- */

@@ -13,7 +13,7 @@ export const footerGroups: FooterGroup[] = [
   {
     title: '商店',
     links: [
-      { label: '产品商城', to: '/store' },
+      { label: '社区', to: '/store' },
       { label: '限量版', to: '/store' },
       { label: '定制服务', to: '/custom' },
     ],
@@ -21,7 +21,6 @@ export const footerGroups: FooterGroup[] = [
   {
     title: '关于',
     links: [
-      { label: '社区画廊', to: '/community' },
       { label: '联系我们' },
       { label: '服务条款' },
     ],

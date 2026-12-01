@@ -69,7 +69,7 @@ function addToCart() {
   <div class="product-detail page-section" v-if="product">
     <RouterLink class="product-detail__back" to="/store">
       <el-icon :size="14"><ArrowLeft /></el-icon>
-      返回产品商城
+      返回社区
     </RouterLink>
 
     <div class="product-detail__main">
@@ -196,7 +196,7 @@ function addToCart() {
 
   <div v-else class="product-detail product-detail--empty">
     <p>没有找到这件作品。</p>
-    <RouterLink class="btn btn--ghost" to="/store">返回产品商城</RouterLink>
+    <RouterLink class="btn btn--ghost" to="/store">返回社区</RouterLink>
   </div>
 </template>
 

@@ -1,24 +1,39 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ArrowRight, Check, Picture } from '@element-plus/icons-vue'
+import { ArrowRight, Check, FolderOpened, Picture } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useRoute } from 'vue-router'
 import ReferenceUploader from '@/components/custom/ReferenceUploader.vue'
+import ModelFileUploader from '@/components/custom/ModelFileUploader.vue'
+import UploadModeSwitch from '@/components/custom/UploadModeSwitch.vue'
 import ReliefPreview from '@/components/custom/ReliefPreview.vue'
 import QstyleCard from '@/components/custom/QstyleCard.vue'
 import ModelGenerateDialog from '@/components/custom/ModelGenerateDialog.vue'
-import { submitCustomOrder, uploadReferenceImage } from '@/api/custom'
+import { isMockMode, submitCustomOrder, uploadModelFile, uploadReferenceImage } from '@/api/custom'
 import { useCustomFlow } from '@/composables/useCustomFlow'
+import { useModelUpload } from '@/composables/useModelUpload'
 import { getProductById } from '@/services/catalog'
 import type { ReferenceFile } from '@/types/upload'
+import {
+  MODEL_ARCHIVE_LABEL,
+  MODEL_FILE_FORMAT_LABEL,
+  formatModelFileSize,
+  getModelFileKind,
+} from '@/utils/modelFile'
 import { readStorage, STORAGE_KEYS, writeStorage } from '@/utils/storage'
 
 const ModelViewer = defineAsyncComponent(() => import('@/components/store/ModelViewer.vue'))
+const LocalModelViewer = defineAsyncComponent(
+  () => import('@/components/custom/LocalModelViewer.vue'),
+)
 
 const GUIDE_PHOTO = '/images/custom/reference-photo.jpg'
 const GUIDE_MODEL = '/images/custom/reference-model.jpg'
 
 const route = useRoute()
+
+/** 定制入口：照片生成 / 自有模型，共用一个页面 */
+const mode = ref<'photo' | 'model'>('photo')
 
 /** 上传组件输出的参考图（含上传状态与后端文件 ID） */
 const references = ref<ReferenceFile[]>([])
@@ -36,11 +51,49 @@ const uploadingCount = computed(
 const failedCount = computed(
   () => references.value.filter((item) => item.status === 'error').length,
 )
-const canSubmit = computed(
+const canSubmitPhoto = computed(
   () =>
     readyReferences.value.length > 0 &&
     uploadingCount.value === 0 &&
     failedCount.value === 0,
+)
+
+/* ---------------- 自有模型文件 ---------------- */
+
+const {
+  files: modelFiles,
+  rejects: modelRejects,
+  max: modelMax,
+  count: modelCount,
+  totalSizeText: modelTotalSize,
+  uploadingCount: modelUploadingCount,
+  failedCount: modelFailedCount,
+  doneCount: modelDoneCount,
+  readyIds: modelFileIds,
+  previewFile: modelPreviewFile,
+  canSubmit: canSubmitModel,
+  addFiles: addModelFiles,
+  removeItem: removeModelItem,
+  retryItem: retryModelItem,
+  clearAll: clearModelFiles,
+  dismissRejects,
+  reset: resetModelUpload,
+} = useModelUpload({ uploader: uploadModelFile })
+
+/** 列表第一个文件：用来展示格式 / 大小 / 不可预览说明 */
+const modelPrimaryFile = computed(() => modelFiles.value[0] ?? null)
+
+const canSubmit = computed(() =>
+  mode.value === 'photo' ? canSubmitPhoto.value : canSubmitModel.value,
+)
+
+const pageTitle = computed(() =>
+  mode.value === 'photo' ? '上传照片，生成你的 3D 模型' : '上传模型文件，直接进入打印',
+)
+const pageNote = computed(() =>
+  mode.value === 'photo'
+    ? '上传参考图后自动生成 Q 版形象，确认效果即可一键出 3D 模型并下单。'
+    : '已有 STL / STEP / OBJ / 3MF 文件？上传后由工坊核对结构与壁厚，直接报价打印。',
 )
 
 const product = computed(() => {
@@ -97,6 +150,11 @@ onBeforeUnmount(() => {
 
 const guideVisible = ref(!readStorage<boolean>(STORAGE_KEYS.guideSeen, false))
 
+/** 上传说明只属于照片模式：切到自有模型时立即关闭，避免遮挡上传区 */
+watch(mode, (value) => {
+  if (value === 'model') guideVisible.value = false
+})
+
 function markGuideSeen() {
   writeStorage(STORAGE_KEYS.guideSeen, true)
 }
@@ -139,18 +197,34 @@ const rules: FormRules = {
 }
 
 function openDialog() {
-  if (!hasUpload.value) {
-    ElMessage.warning('请先上传一张参考图')
-    return
+  if (mode.value === 'photo') {
+    if (!hasUpload.value) {
+      ElMessage.warning('请先上传一张参考图')
+      return
+    }
+    if (uploadingCount.value > 0) {
+      ElMessage.warning('参考图还在上传，请稍候')
+      return
+    }
+    if (failedCount.value > 0) {
+      ElMessage.warning('有参考图上传失败，请重试或移除后再提交')
+      return
+    }
+  } else {
+    if (!modelFiles.value.length) {
+      ElMessage.warning('请先上传模型文件')
+      return
+    }
+    if (modelUploadingCount.value > 0) {
+      ElMessage.warning('模型文件还在上传，请稍候')
+      return
+    }
+    if (modelFailedCount.value > 0) {
+      ElMessage.warning('有模型文件上传失败，请重试或移除后再提交')
+      return
+    }
   }
-  if (uploadingCount.value > 0) {
-    ElMessage.warning('参考图还在上传，请稍候')
-    return
-  }
-  if (failedCount.value > 0) {
-    ElMessage.warning('有参考图上传失败，请重试或移除后再提交')
-    return
-  }
+
   orderId.value = ''
   orderNo.value = ''
   dialogVisible.value = true
@@ -163,7 +237,11 @@ async function handleSubmit() {
   if (!valid) return
 
   if (!canSubmit.value) {
-    ElMessage.warning('参考图尚未全部上传成功，请稍后再试')
+    ElMessage.warning(
+      mode.value === 'photo'
+        ? '参考图尚未全部上传成功，请稍后再试'
+        : '模型文件尚未全部上传成功，请稍后再试',
+    )
     return
   }
 
@@ -172,7 +250,10 @@ async function handleSubmit() {
     const result = await submitCustomOrder({
       productId: product.value?.id,
       note: form.note.trim() || undefined,
-      referenceIds: readyReferences.value.map((item) => item.referenceId!),
+      uploadMode: mode.value,
+      referenceIds:
+        mode.value === 'photo' ? readyReferences.value.map((item) => item.referenceId!) : [],
+      modelFileIds: mode.value === 'model' ? modelFileIds.value : undefined,
       customer: {
         name: form.name.trim(),
         phone: form.phone.trim(),
@@ -200,6 +281,7 @@ function handleClosed() {
   form.note = ''
   resetFlow()
   uploaderRef.value?.reset()
+  resetModelUpload()
 }
 </script>
 
@@ -208,12 +290,23 @@ function handleClosed() {
     <div class="page-section custom-page__head">
       <div>
         <span class="custom-page__eyebrow">Bespoke — 定制</span>
-        <h1>上传照片，生成你的 3D 模型</h1>
+        <h1>{{ pageTitle }}</h1>
       </div>
-      <p>上传参考图后自动生成 Q 版形象，确认效果即可一键出 3D 模型并下单。</p>
+      <p>{{ pageNote }}</p>
     </div>
 
-    <div class="page-section custom-layout">
+    <div class="page-section custom-page__bar">
+      <UploadModeSwitch v-model="mode" />
+      <span class="custom-page__bar-hint">
+        {{
+          mode === 'photo'
+            ? '照片 → Q 版 → 3D 模型，全程自动'
+            : '自带模型文件，工坊核对后直接报价打印'
+        }}
+      </span>
+    </div>
+
+    <div v-if="mode === 'photo'" class="page-section custom-layout">
       <section class="custom-card custom-card--upload">
         <header class="custom-card__head">
           <span class="custom-card__title"><b>01</b>参考图</span>
@@ -324,6 +417,114 @@ function handleClosed() {
       </section>
     </div>
 
+    <div v-else class="page-section custom-layout custom-layout--model">
+      <section class="custom-card custom-card--model-upload">
+        <header class="custom-card__head">
+          <span class="custom-card__title"><b>01</b>模型文件</span>
+          <div class="custom-card__head-actions">
+            <small>{{ modelCount ? `已选 ${modelCount} 个` : MODEL_FILE_FORMAT_LABEL }}</small>
+          </div>
+        </header>
+
+        <ModelFileUploader
+          :files="modelFiles"
+          :rejects="modelRejects"
+          :max="modelMax"
+          :demo="isMockMode"
+          @add="addModelFiles"
+          @remove="removeModelItem"
+          @retry="retryModelItem"
+          @clear="clearModelFiles"
+          @dismiss-rejects="dismissRejects"
+        />
+
+        <ul class="model-notes">
+          <li>全彩打印可上传 {{ MODEL_ARCHIVE_LABEL }} 压缩包，工坊统一解压处理。</li>
+          <li>壁厚需大于 1.2mm，薄处不低于 0.8mm，否则易碎。</li>
+          <li>文件仅用于本次建模与打印，默认 30 天后删除。</li>
+        </ul>
+      </section>
+
+      <section class="custom-card custom-card--preview custom-card--model-preview">
+        <header class="custom-card__head">
+          <span class="custom-card__title"><b>02</b>模型预览</span>
+          <small>
+            {{
+              modelPrimaryFile
+                ? `${modelPrimaryFile.ext.toUpperCase()} · ${formatModelFileSize(modelPrimaryFile.file.size)}`
+                : '待上传'
+            }}
+          </small>
+        </header>
+
+        <div class="custom-preview" :class="{ 'has-model': !!modelPreviewFile }">
+          <LocalModelViewer
+            v-if="modelPreviewFile"
+            :key="modelPreviewFile.uid"
+            :file="modelPreviewFile.file"
+            :ext="modelPreviewFile.ext"
+          />
+
+          <div v-else-if="modelPrimaryFile" class="model-file-card">
+            <span class="model-file-card__badge">
+              {{ modelPrimaryFile.ext.toUpperCase() }}
+            </span>
+            <p class="model-file-card__name">{{ modelPrimaryFile.file.name }}</p>
+            <span class="model-file-card__size">
+              {{ formatModelFileSize(modelPrimaryFile.file.size) }}
+            </span>
+            <p class="model-file-card__hint">
+              {{
+                getModelFileKind(modelPrimaryFile.ext) === 'archive'
+                  ? '压缩包不参与在线预览，工坊会在下单后解压核对模型与壁厚。'
+                  : 'CAD 源文件暂不支持在线预览，提交后由工坊转档并核对壁厚。'
+              }}
+            </p>
+          </div>
+
+          <div v-else class="custom-preview__empty">
+            <span class="custom-preview__empty-icon">
+              <el-icon :size="22"><FolderOpened /></el-icon>
+            </span>
+            <p>上传 STL / OBJ / 3MF 后可在此预览</p>
+          </div>
+
+          <span v-if="modelPreviewFile" class="custom-preview__tag">模型预览 · 拖拽查看</span>
+          <span v-else-if="modelPrimaryFile" class="custom-preview__tag is-muted">
+            该格式不支持在线预览
+          </span>
+        </div>
+
+        <div v-if="modelCount" class="model-summary">
+          <span>{{ modelCount }} 个文件</span>
+          <i>·</i>
+          <span>共 {{ modelTotalSize }}</span>
+          <i>·</i>
+          <span :class="{ 'is-warn': modelFailedCount > 0 }">
+            {{
+              modelUploadingCount > 0
+                ? `上传中 ${modelUploadingCount} 个`
+                : modelFailedCount > 0
+                  ? `${modelFailedCount} 个上传失败`
+                  : `已上传 ${modelDoneCount} 个`
+            }}
+          </span>
+        </div>
+
+        <p v-if="product" class="custom-preview__product">基于「{{ product.title }}」定制</p>
+
+        <button
+          class="btn btn--primary custom-card__cta"
+          type="button"
+          :disabled="!canSubmit || submitting"
+          @click="openDialog"
+        >
+          {{ modelUploadingCount > 0 ? '上传中…' : '生成定制方案' }}
+          <el-icon :size="14"><ArrowRight /></el-icon>
+        </button>
+      </section>
+    </div>
+
     <ModelGenerateDialog
       v-model="modelDialogVisible"
       :original-preview="previewSrc"
@@ -415,11 +616,22 @@ function handleClosed() {
 
       <div v-else class="order-form">
         <div class="order-summary">
-          <img :src="previewSrc" alt="参考图预览" />
-          <div class="order-summary__copy">
-            <p>{{ product?.title || '自定义 3D 浮雕' }}</p>
-            <span>参考图 {{ references.length }} 张</span>
-          </div>
+          <template v-if="mode === 'photo'">
+            <img :src="previewSrc" alt="参考图预览" />
+            <div class="order-summary__copy">
+              <p>{{ product?.title || '自定义 3D 浮雕' }}</p>
+              <span>参考图 {{ references.length }} 张</span>
+            </div>
+          </template>
+          <template v-else>
+            <span class="order-summary__icon">
+              <el-icon :size="20"><FolderOpened /></el-icon>
+            </span>
+            <div class="order-summary__copy">
+              <p>{{ modelPrimaryFile?.file.name || '自有模型' }}</p>
+              <span>模型文件 {{ modelCount }} 个 · 共 {{ modelTotalSize }}</span>
+            </div>
+          </template>
         </div>
 
         <el-form
@@ -551,6 +763,21 @@ function handleClosed() {
   line-height: 1.7;
 }
 
+.custom-page__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-bottom: clamp(12px, 1.6vw, 18px);
+}
+
+.custom-page__bar-hint {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
 .custom-layout {
   display: grid;
   gap: clamp(12px, 1.8vw, 20px);
@@ -619,6 +846,87 @@ function handleClosed() {
   color: var(--text-dim);
   font-size: 10px;
   line-height: 1.7;
+}
+
+/* ---------- 自有模型模式 ---------- */
+
+.model-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  padding-left: 14px;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.7;
+  list-style: disc;
+}
+
+.model-notes li::marker {
+  color: var(--sand);
+}
+
+.model-file-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px;
+  text-align: center;
+}
+
+.model-file-card__badge {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 5px;
+  background: rgba(230, 192, 150, 0.14);
+  color: var(--sand);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.model-file-card__name {
+  overflow: hidden;
+  max-width: min(420px, 88%);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-file-card__size {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.model-file-card__hint {
+  max-width: 34ch;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.7;
+}
+
+.model-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.model-summary i {
+  font-style: normal;
+  opacity: 0.55;
+}
+
+.model-summary .is-warn {
+  color: #ff8a8a;
 }
 
 .custom-preview__state.is-error {
@@ -932,6 +1240,18 @@ function handleClosed() {
   object-fit: cover;
 }
 
+.order-summary__icon {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--sand);
+}
+
 .order-summary__copy {
   min-width: 0;
 }
@@ -1120,6 +1440,32 @@ function handleClosed() {
 
   .custom-card--preview {
     grid-column: 1 / -1;
+  }
+
+  .custom-layout--model {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .custom-layout--model .custom-card--preview {
+    grid-column: auto;
+  }
+}
+
+/* 自有模型：上传 + 预览两栏，预览优先 */
+@media (min-width: 900px) {
+  .custom-layout--model {
+    align-items: stretch;
+    grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.4fr);
+  }
+
+  .custom-layout--model .custom-card {
+    max-height: 760px;
+  }
+
+  .custom-layout--model .custom-preview {
+    height: auto;
+    min-height: 320px;
+    flex: 1;
   }
 }
 

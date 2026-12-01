@@ -50,10 +50,10 @@ function openPromo(promo: PromoTile) {
   <div class="store-page">
     <PageIntro
       class="page-section"
-      eyebrow="Catalogue — 2026"
-      title="产品"
+      eyebrow="Community — 2026"
+      title="社区"
       meta="全彩树脂 · 人工修边"
-      note="从工坊直接发货的版数作品与定制服务。每一件都附编号卡，售完即止。"
+      note="社区作品与工坊官方作品都在这里，点开任意一件可以查看它的工艺、尺寸和制作参数。"
       size="display"
     />
 

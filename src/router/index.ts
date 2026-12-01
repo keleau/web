@@ -22,7 +22,7 @@ const router = createRouter({
       name: 'store',
       component: () => import('@/views/StoreView.vue'),
       meta: {
-        title: '产品商城｜造物工坊',
+        title: '社区｜造物工坊',
       },
     },
     {
@@ -39,14 +39,6 @@ const router = createRouter({
       component: () => import('@/views/CustomOrderView.vue'),
       meta: {
         title: '定制服务｜造物工坊',
-      },
-    },
-    {
-      path: '/community',
-      name: 'community',
-      component: () => import('@/views/CommunityView.vue'),
-      meta: {
-        title: '社区画廊｜造物工坊',
       },
     },
     {

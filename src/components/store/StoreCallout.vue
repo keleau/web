@@ -17,7 +17,7 @@ import { RouterLink } from 'vue-router'
           开始定制
           <el-icon :size="13"><ArrowRight /></el-icon>
         </RouterLink>
-        <RouterLink class="store-callout__secondary" to="/community">
+        <RouterLink class="store-callout__secondary" to="/#community">
           看看别人做的
         </RouterLink>
       </div>
