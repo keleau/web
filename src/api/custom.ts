@@ -7,20 +7,9 @@
 import { http } from './request'
 import { ApiError } from './error'
 import { API_ERROR_CODES } from '@/types/api'
-import {
-  getServiceKey,
-  SERVICE_KEY_HEADER,
-  type ServiceKeyName,
-} from '@/utils/serviceKeys'
+import { serviceKeyHeaders } from '@/config/serviceKeys'
 
 export const isMockMode = import.meta.env.VITE_USE_MOCK !== 'false'
-
-/** 已填写服务 Key 时随请求带给后端；未填写则走后端默认通道 */
-function keyConfig(name: ServiceKeyName) {
-  const key = getServiceKey(name)
-  if (!key) return {}
-  return { headers: { [SERVICE_KEY_HEADER[name]]: key } }
-}
 
 export type UploadProgress = (percent: number) => void
 
@@ -138,7 +127,11 @@ export async function createQstyleTask(payload: CreateQstyleTaskPayload): Promis
   if (!payload.referenceIds.length) {
     throw new ApiError('请先上传至少一张参考图', API_ERROR_CODES.BAD_REQUEST)
   }
-  return http.post<QstyleTask>('/custom/qstyle-tasks', payload, keyConfig('qstyle'))
+  return http.post<QstyleTask>('/custom/qstyle-tasks', payload, {
+    ...serviceKeyHeaders('qstyle'),
+    // 错误由页面卡片展示，避免再弹一条相同的 toast
+    skipErrorMessage: true,
+  })
 }
 
 /** 查询 Q 版化任务（建议 1s 轮询一次） */
@@ -176,7 +169,7 @@ export async function createModelingTask(
     return { taskId, status: 'queued', progress: 0 }
   }
 
-  return http.post<ModelingTask>('/custom/model-tasks', payload, keyConfig('model'))
+  return http.post<ModelingTask>('/custom/model-tasks', payload, serviceKeyHeaders('model'))
 }
 
 /** 查询建模任务状态（建议 1–2s 轮询一次） */

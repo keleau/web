@@ -49,30 +49,31 @@ function cropSquare(width: number, height: number) {
   return { x, y, side }
 }
 
-/** 平涂：按色阶量化，模拟手办上色的色块感 */
+/** 平涂：按色阶量化，模拟手办上色的色块感；带轻微抖动避免出现硬边色带 */
 function posterize(data: Uint8ClampedArray, levels: number) {
   const step = 255 / (levels - 1)
   for (let i = 0; i < data.length; i += 4) {
-    data[i] = Math.round(data[i] / step) * step
-    data[i + 1] = Math.round(data[i + 1] / step) * step
-    data[i + 2] = Math.round(data[i + 2] / step) * step
+    const dither = (Math.random() - 0.5) * step * 0.35
+    data[i] = Math.min(255, Math.max(0, Math.round((data[i] + dither) / step) * step))
+    data[i + 1] = Math.min(255, Math.max(0, Math.round((data[i + 1] + dither) / step) * step))
+    data[i + 2] = Math.min(255, Math.max(0, Math.round((data[i + 2] + dither) / step) * step))
   }
 }
 
-/** 中间提亮 + 四周压暗，做出棚拍柔光，弱化照片背景 */
-function studioGlow(data: Uint8ClampedArray, width: number, height: number) {
-  const half = width / 2
-  const centerX = width / 2
-  const centerY = height / 2
+/** 左上主光 + 轻微暗角，接近手办棚拍的布光 */
+function studioLight(data: Uint8ClampedArray, width: number, height: number) {
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      const dx = (x - centerX) / half
-      const dy = (y - centerY) / half
-      const distance = Math.min(1, Math.sqrt(dx * dx + dy * dy))
-      const light = Math.pow(1 - distance, 1.6) * 26 - distance * 8
+      const nx = x / width
+      const ny = y / height
+      // 左上柔和主光
+      const key = Math.pow(Math.max(0, 1 - Math.hypot(nx - 0.28, ny - 0.2) / 1.05), 2) * 20
+      // 四周轻压，突出主体
+      const edge = Math.max(0, Math.hypot(nx - 0.5, ny - 0.5) - 0.34) * 26
+      const light = key - edge
       const offset = (y * width + x) * 4
-      data[offset] = Math.min(255, Math.max(0, data[offset] + light * 1.05))
-      data[offset + 1] = Math.min(255, Math.max(0, data[offset + 1] + light))
+      data[offset] = Math.min(255, Math.max(0, data[offset] + light))
+      data[offset + 1] = Math.min(255, Math.max(0, data[offset + 1] + light * 0.97))
       data[offset + 2] = Math.min(255, Math.max(0, data[offset + 2] + light * 0.92))
     }
   }
@@ -91,23 +92,23 @@ export async function createLocalQstyle(source: Blob, size = 720): Promise<strin
   const { x, y, side } = cropSquare(width, height)
 
   // 先缩到小尺寸并轻微模糊，抹掉照片细节，只保留大色块
-  const small = Math.min(200, Math.max(96, Math.round(size / 3.6)))
+  const small = Math.min(220, Math.max(110, Math.round(size / 3.2)))
   const { canvas: baseCanvas, context: baseContext } = createCanvas(small, small)
   baseContext.imageSmoothingEnabled = true
   baseContext.imageSmoothingQuality = 'high'
-  baseContext.filter = 'saturate(1.42) contrast(1.06) brightness(1.05) blur(1.1px)'
+  baseContext.filter = 'saturate(1.18) brightness(1.07) contrast(1.02) blur(1.2px)'
   baseContext.drawImage(image, x, y, side, side, 0, 0, small, small)
 
   const pixels = baseContext.getImageData(0, 0, small, small)
-  posterize(pixels.data, 6)
-  studioGlow(pixels.data, small, small)
+  posterize(pixels.data, 14)
+  studioLight(pixels.data, small, small)
   baseContext.putImageData(pixels, 0, 0)
 
   // 再放大到输出尺寸，得到柔和的色块边缘
   const { canvas, context } = createCanvas(size, size)
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
-  context.filter = 'saturate(1.08) contrast(1.02)'
+  context.filter = 'saturate(1.06) contrast(1.04)'
   context.drawImage(baseCanvas, 0, 0, small, small, 0, 0, size, size)
 
   if (image instanceof HTMLImageElement) {

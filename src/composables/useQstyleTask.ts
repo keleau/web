@@ -14,7 +14,7 @@ import {
 } from '@/api/custom'
 import { ApiError } from '@/api/error'
 import { createLocalQstyle } from '@/utils/qstyleImage'
-import { getServiceKey } from '@/utils/serviceKeys'
+import { hasServiceKey } from '@/config/serviceKeys'
 
 export type QstylePhase = 'idle' | 'queued' | 'processing' | 'succeeded' | 'failed' | 'local'
 
@@ -147,7 +147,7 @@ export function useQstyleTask(options: UseQstyleTaskOptions = {}) {
     resetState()
     startedAt = Date.now()
 
-    if (!getServiceKey('qstyle')) {
+    if (!hasServiceKey('qstyle')) {
       await runLocal(token)
       return
     }
@@ -163,11 +163,8 @@ export function useQstyleTask(options: UseQstyleTaskOptions = {}) {
       if (created.status === 'queued' || created.status === 'processing') schedule(token)
     } catch (error) {
       if (disposed || token !== requestToken) return
-      fail(
-        error instanceof ApiError
-          ? error.message
-          : 'Q 版化接口请求失败，请检查后端服务或改用本地预览',
-      )
+      const reason = error instanceof ApiError ? error.message : '网络异常'
+      fail(`Q 版化接口未就绪：${reason}。可先用本地预览，接入服务后会自动切换。`)
     }
   }
 

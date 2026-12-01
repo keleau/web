@@ -8,8 +8,7 @@ import ReliefPreview from '@/components/custom/ReliefPreview.vue'
 import QstyleCard from '@/components/custom/QstyleCard.vue'
 import ModelGenerateDialog from '@/components/custom/ModelGenerateDialog.vue'
 import { submitCustomOrder, uploadReferenceImage } from '@/api/custom'
-import { useModelingTask } from '@/composables/useModelingTask'
-import { useQstyleTask } from '@/composables/useQstyleTask'
+import { useCustomFlow } from '@/composables/useCustomFlow'
 import { getProductById } from '@/services/catalog'
 import type { ReferenceFile } from '@/types/upload'
 import { readStorage, STORAGE_KEYS, writeStorage } from '@/utils/storage'
@@ -49,120 +48,35 @@ const product = computed(() => {
   return getProductById(typeof id === 'string' ? id : null)
 })
 
-/* ---------------- Q 版化 ---------------- */
-
-const qstyle = useQstyleTask({ interval: 1000 })
+/* ---------------- Q 版 + 3D 流程 ---------------- */
 
 const {
-  phase: qstylePhase,
-  progress: qstyleProgress,
-  imageUrl: qstyleImage,
-  errorMessage: qstyleError,
-  isLocal: qstyleLocal,
-  isBusy: qstyleBusy,
-  isReady: qstyleReady,
-} = qstyle
-
-/** 首张参考图既做 Q 版，也做 3D 主参考 */
-const primaryRef = computed(() => references.value[0] ?? null)
-const primaryToken = computed(() => {
-  const first = primaryRef.value
-  return first && first.referenceId ? `${first.uid}:${first.referenceId}` : ''
-})
-
-// 上传完成即自动 Q 版化；移除图片时清掉状态
-watch(
-  primaryToken,
-  (token) => {
-    const first = primaryRef.value
-    if (!token || !first?.referenceId) {
-      qstyle.cancel()
-      return
-    }
-    void qstyle.start({ file: first.file, referenceId: first.referenceId })
-  },
-  { immediate: true },
-)
-
-function handleRegenerate() {
-  const first = primaryRef.value
-  if (!first) {
-    ElMessage.warning('请先上传一张参考图')
-    return
-  }
-  if (!first.referenceId) {
-    ElMessage.warning('参考图还在上传，请稍候')
-    return
-  }
-  void qstyle.start({ file: first.file, referenceId: first.referenceId })
-}
-
-function handleUseLocal() {
-  void qstyle.useLocalPreview()
-}
-
-/** Q 版 Key 填入/清空后自动按新配置重跑一次 */
-function handleQstyleKeySaved() {
-  if (!primaryRef.value?.referenceId) return
-  void qstyle.retry()
-}
-
-/* ---------------- 3D 建模 ---------------- */
-
-const modeling = useModelingTask({
-  interval: 1100,
+  qstylePhase,
+  qstyleProgress,
+  qstyleImage,
+  qstyleError,
+  qstyleLocal,
+  qstyleBusy,
+  qstyleReady,
+  modelingPhase,
+  modelingProgress,
+  modelingBusy,
+  modelingModelUrl,
+  modelingErrorMessage,
+  retryModeling,
+  modelDialogVisible,
+  modelRequesting,
+  regenerateQstyle,
+  useLocalQstyle,
+  openModelDialog,
+  confirmModelGenerate,
+  resetFlow,
+} = useCustomFlow({
+  references,
+  referenceIds: () => readyReferences.value.map((item) => item.referenceId!),
+  productId: () => product.value?.id,
   onError: (message) => ElMessage.error(message),
 })
-
-// 解构出 ref：模板里才能自动解包（嵌套在对象里的 ref 不会自动解包）
-const {
-  phase: modelingPhase,
-  progress: modelingProgress,
-  isBusy: modelingBusy,
-  modelUrl: modelingModelUrl,
-  errorMessage: modelingErrorMessage,
-  retry: retryModeling,
-} = modeling
-
-const modelDialogVisible = ref(false)
-const modelRequesting = ref(false)
-/** 已经为哪张图弹过 3D 生成弹窗，避免反复打断 */
-const promptedUid = ref('')
-
-// Q 版形象出来后自动弹出「生成 3D 模型」，同一张图只弹一次
-watch(
-  [() => qstylePhase.value, () => qstyleImage.value],
-  () => {
-    if (!qstyleReady.value) return
-    const uid = primaryRef.value?.uid ?? ''
-    if (!uid || uid === promptedUid.value) return
-    promptedUid.value = uid
-    modelDialogVisible.value = true
-  },
-)
-
-/** 弹窗确认后才真正建 3D 模型，不再上传即建 */
-async function confirmModelGenerate() {
-  const first = primaryRef.value
-  if (!first?.referenceId) {
-    ElMessage.warning('参考图还未上传完成')
-    return
-  }
-
-  modelRequesting.value = true
-  try {
-    modelDialogVisible.value = false
-    await modeling.start({
-      productId: product.value?.id,
-      referenceIds: readyReferences.value.map((item) => item.referenceId!),
-      // 本地预览不上传，避免把前端生成的图当成 AI 结果回传
-      qstyleUrl: qstyleReady.value && !qstyleLocal.value ? qstyleImage.value : undefined,
-      note: '按 Q 版形象生成 3D 手办',
-    })
-  } finally {
-    modelRequesting.value = false
-  }
-}
 
 /* ---------------- 预览图 ---------------- */
 
@@ -284,10 +198,7 @@ function handleClosed() {
   form.phone = ''
   form.address = ''
   form.note = ''
-  modeling.cancel()
-  qstyle.cancel()
-  promptedUid.value = ''
-  modelDialogVisible.value = false
+  resetFlow()
   uploaderRef.value?.reset()
 }
 </script>
@@ -305,7 +216,7 @@ function handleClosed() {
     <div class="page-section custom-layout">
       <section class="custom-card custom-card--upload">
         <header class="custom-card__head">
-          <span>参考图</span>
+          <span class="custom-card__title"><b>01</b>参考图</span>
           <div class="custom-card__head-actions">
             <small>{{ hasUpload ? `已选 ${references.length} 张` : '支持 JPG / PNG / WEBP' }}</small>
             <button class="custom-card__guide" type="button" @click="openGuide">上传说明</button>
@@ -327,6 +238,7 @@ function handleClosed() {
         class="custom-card--qstyle"
         :has-upload="hasUpload"
         :reference-count="references.length"
+        :original-preview="previewSrc"
         :phase="qstylePhase"
         :progress="qstyleProgress"
         :image-url="qstyleImage"
@@ -334,24 +246,27 @@ function handleClosed() {
         :is-local="qstyleLocal"
         :is-busy="qstyleBusy"
         :is-ready="qstyleReady"
-        @regenerate="handleRegenerate"
-        @use-local="handleUseLocal"
-        @generate-model="modelDialogVisible = true"
-        @key-saved="handleQstyleKeySaved"
+        @regenerate="regenerateQstyle"
+        @use-local="useLocalQstyle"
+        @generate-model="openModelDialog"
       />
 
       <section class="custom-card custom-card--preview">
         <header class="custom-card__head">
-          <span>3D 模型</span>
+          <span class="custom-card__title"><b>03</b>3D 模型</span>
           <small>
             {{
               modelingBusy
                 ? `建模中 ${modelingProgress}%`
-                : modelingModelUrl
-                  ? '已生成'
-                  : qstyleReady
-                    ? '待生成'
-                    : '待上传'
+                : modelingPhase === 'succeeded'
+                  ? modelingModelUrl
+                    ? '已生成'
+                    : '本地预览'
+                  : modelingPhase === 'failed'
+                    ? '生成失败'
+                    : hasUpload
+                      ? '待生成'
+                      : '待上传'
             }}
           </small>
         </header>
@@ -665,6 +580,19 @@ function handleClosed() {
   color: var(--text-dim);
   font-size: 10px;
   font-weight: 400;
+}
+
+.custom-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.custom-card__title b {
+  color: var(--sand);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
 
 .custom-card__head-actions {

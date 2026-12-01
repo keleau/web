@@ -2,13 +2,11 @@
 /**
  * 3D 生成弹窗
  *
- * Q 版形象出来后自动弹出：确认无误再让后端按 Q 版建模，
- * 弹窗里也留了「3D 模型生成 Key」的输入位。
+ * Q 版形象出来后自动弹出：确认无误再让后端按 Q 版建模。
+ * 服务 Key 在 config/serviceKeys.ts 里配置，这里不做输入。
  */
-import { computed, ref, watch } from 'vue'
-import { ArrowRight, Key } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { maskKey, useServiceKeys } from '@/utils/serviceKeys'
+import { computed } from 'vue'
+import { ArrowRight } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -23,51 +21,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'confirm'): void
-  (e: 'key-saved'): void
 }>()
-
-const { keys, setKey } = useServiceKeys()
-const keyDraft = ref(keys.model)
-const keyEditing = ref(false)
-
-watch(
-  () => keys.model,
-  (value) => {
-    if (!keyEditing.value) keyDraft.value = value
-  },
-)
-
-watch(
-  () => props.modelValue,
-  (visible) => {
-    if (visible) keyDraft.value = keys.model
-  },
-)
-
-const keyConfigured = computed(() => !!keys.model)
 
 const visible = computed({
   get: () => props.modelValue,
   set: (value: boolean) => emit('update:modelValue', value),
 })
-
-function saveKey() {
-  keyEditing.value = false
-  const next = keyDraft.value.trim()
-  if (next === keys.model) return
-  setKey('model', next)
-  ElMessage.success(next ? '已保存 3D 模型生成 Key' : '已清空 3D 模型生成 Key')
-  emit('key-saved')
-}
-
-function clearKey() {
-  keyDraft.value = ''
-  saveKey()
-}
-
-function onKeyInput() {
-  keyEditing.value = true
-}
 </script>
 
 <template>
@@ -114,39 +73,15 @@ function onKeyInput() {
           <dt>交付格式</dt>
           <dd>.glb · 可旋转预览</dd>
         </div>
+        <div>
+          <dt>预计耗时</dt>
+          <dd>1–2 分钟</dd>
+        </div>
         <div v-if="productTitle">
           <dt>关联作品</dt>
           <dd>{{ productTitle }}</dd>
         </div>
       </dl>
-
-      <div class="key-row" :class="{ 'is-on': keyConfigured }">
-        <div class="key-row__head">
-          <span class="key-row__label">
-            <el-icon :size="11"><Key /></el-icon>
-            3D 模型生成 Key
-          </span>
-          <span class="key-row__state">
-            {{ keyConfigured ? maskKey(keys.model) : '未配置 · 走后端默认通道' }}
-          </span>
-        </div>
-        <div class="key-row__input">
-          <input
-            v-model="keyDraft"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="粘贴 Key，留空则使用后端默认配置"
-            @input="onKeyInput"
-            @keyup.enter="saveKey"
-            @blur="saveKey"
-          />
-          <button v-if="keyConfigured" type="button" class="key-row__clear" @click="clearKey">
-            清空
-          </button>
-          <button v-else type="button" class="key-row__save" @click="saveKey">保存</button>
-        </div>
-      </div>
     </div>
 
     <template #footer>
@@ -290,75 +225,6 @@ function onKeyInput() {
   cursor: not-allowed;
   opacity: 0.45;
   transform: none;
-}
-
-/* ---------- Key 输入位（与 Q 版卡片同款） ---------- */
-
-.key-row__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.key-row__label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
-.key-row__state {
-  color: var(--text-dim);
-  font-size: 9.5px;
-}
-
-.key-row.is-on .key-row__state {
-  color: var(--brand-strong);
-}
-
-.key-row__input {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-1);
-  transition: border-color 0.2s ease;
-}
-
-.key-row__input:focus-within {
-  border-color: var(--brand-border);
-}
-
-.key-row__input input {
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 10.5px;
-}
-
-.key-row__input input::placeholder {
-  color: var(--text-dim);
-}
-
-.key-row__save,
-.key-row__clear {
-  flex-shrink: 0;
-  padding: 2px 6px;
-  color: var(--text-muted);
-  font-size: 9.5px;
-}
-
-.key-row__save:hover,
-.key-row__clear:hover {
-  color: var(--brand-strong);
 }
 
 @media (max-width: 520px) {

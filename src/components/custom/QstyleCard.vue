@@ -3,17 +3,16 @@
  * Q 版形象卡片
  *
  * 位置在「参考图」和「3D 模型」之间，把上传 → Q 版 → 3D 的链路摆在一条视线上。
- * 卡片底部常驻「图片 Q 版化 Key」输入位，先把位置留出来，之后填上就能走真实接口。
+ * 只负责展示与交互；任务状态由 useQstyleTask 管理，服务 Key 在 config/serviceKeys.ts 里配置。
  */
-import { computed, ref, watch } from 'vue'
-import { ArrowRight, Key, MagicStick, RefreshRight } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { maskKey, useServiceKeys } from '@/utils/serviceKeys'
+import { computed } from 'vue'
+import { ArrowRight, MagicStick, RefreshRight } from '@element-plus/icons-vue'
 import type { QstylePhase } from '@/composables/useQstyleTask'
 
 const props = defineProps<{
   hasUpload: boolean
   referenceCount: number
+  originalPreview: string
   phase: QstylePhase
   progress: number
   imageUrl: string
@@ -27,21 +26,7 @@ const emit = defineEmits<{
   (e: 'regenerate'): void
   (e: 'use-local'): void
   (e: 'generate-model'): void
-  (e: 'key-saved'): void
 }>()
-
-const { keys, setKey } = useServiceKeys()
-const keyDraft = ref(keys.qstyle)
-const keyEditing = ref(false)
-
-watch(
-  () => keys.qstyle,
-  (value) => {
-    if (!keyEditing.value) keyDraft.value = value
-  },
-)
-
-const keyConfigured = computed(() => !!keys.qstyle)
 
 const statusText = computed(() => {
   if (!props.hasUpload) return '待上传'
@@ -52,30 +37,12 @@ const statusText = computed(() => {
   if (props.phase === 'failed') return '生成失败'
   return '待生成'
 })
-
-function saveKey() {
-  keyEditing.value = false
-  const next = keyDraft.value.trim()
-  if (next === keys.qstyle) return
-  setKey('qstyle', next)
-  ElMessage.success(next ? '已保存图片 Q 版化 Key' : '已清空图片 Q 版化 Key')
-  emit('key-saved')
-}
-
-function clearKey() {
-  keyDraft.value = ''
-  saveKey()
-}
-
-function onKeyInput() {
-  keyEditing.value = true
-}
 </script>
 
 <template>
   <section class="custom-card qstyle-card">
     <header class="custom-card__head">
-      <span>Q 版形象</span>
+      <span class="custom-card__title"><b>02</b>Q 版形象</span>
       <small>{{ statusText }}</small>
     </header>
 
@@ -98,12 +65,13 @@ function onKeyInput() {
       </template>
 
       <template v-else>
-        <img
-          v-if="isReady && imageUrl"
-          class="qstyle-stage__image"
-          :src="imageUrl"
-          alt="Q 版形象"
-        />
+        <div v-if="isReady && imageUrl" class="qstyle-stage__media">
+          <img class="qstyle-stage__image" :src="imageUrl" alt="Q 版形象" />
+          <figure v-if="originalPreview" class="qstyle-stage__origin">
+            <img :src="originalPreview" alt="原图" />
+            <figcaption>原图</figcaption>
+          </figure>
+        </div>
 
         <div v-if="isBusy" class="qstyle-stage__busy">
           <span class="qstyle-stage__spinner" aria-hidden="true"></span>
@@ -132,10 +100,25 @@ function onKeyInput() {
 
     <div class="qstyle-meta">
       <p v-if="!isLocal && isReady">已按 Q 版比例重塑五官，可直接做成手办模型。</p>
-      <p v-else-if="isLocal">本地风格化预览，填写下方 Key 后切换为 AI Q 版。</p>
+      <p v-else-if="isLocal">本地风格化预览，接入 Q 版化服务后自动切换为 AI 生成。</p>
       <p v-else-if="hasUpload">参考图 {{ referenceCount }} 张，Q 版取第一张。</p>
       <p v-else>一张正面照就能起版，背景越干净越好。</p>
     </div>
+
+    <dl class="qstyle-spec">
+      <div>
+        <dt>风格</dt>
+        <dd>Q 版手办 · 2.5 头身</dd>
+      </div>
+      <div>
+        <dt>裁切</dt>
+        <dd>1:1 中心裁切</dd>
+      </div>
+      <div>
+        <dt>输出</dt>
+        <dd>{{ isReady ? '1024 × 1024' : '—' }}</dd>
+      </div>
+    </dl>
 
     <div class="qstyle-actions">
       <button
@@ -158,31 +141,7 @@ function onKeyInput() {
       </button>
     </div>
 
-    <div class="key-row" :class="{ 'is-on': keyConfigured }">
-      <div class="key-row__head">
-        <span class="key-row__label">
-          <el-icon :size="11"><Key /></el-icon>
-          图片 Q 版化 Key
-        </span>
-        <span class="key-row__state">{{ keyConfigured ? maskKey(keys.qstyle) : '未配置' }}</span>
-      </div>
-      <div class="key-row__input">
-        <input
-          v-model="keyDraft"
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="粘贴 Key，留空则用本地预览"
-          @input="onKeyInput"
-          @keyup.enter="saveKey"
-          @blur="saveKey"
-        />
-        <button v-if="keyConfigured" type="button" class="key-row__clear" @click="clearKey">
-          清空
-        </button>
-        <button v-else type="button" class="key-row__save" @click="saveKey">保存</button>
-      </div>
-    </div>
+    <p class="qstyle-foot">参考图仅用于本次建模与制作，默认 30 天后删除。</p>
   </section>
 </template>
 
@@ -215,12 +174,24 @@ function onKeyInput() {
   font-weight: 400;
 }
 
+.custom-card__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.custom-card__title b {
+  color: var(--sand);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
 .qstyle-stage {
   position: relative;
   display: flex;
   overflow: hidden;
-  min-height: 188px;
-  flex: 1;
+  flex: none;
   align-items: center;
   justify-content: center;
   aspect-ratio: 1 / 1;
@@ -240,10 +211,45 @@ function onKeyInput() {
   border-color: rgba(255, 138, 138, 0.32);
 }
 
+.qstyle-stage__media {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
 .qstyle-stage__image {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.qstyle-stage__origin {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 52px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: var(--surface-1);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.qstyle-stage__origin img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+}
+
+.qstyle-stage__origin figcaption {
+  padding: 1px 0;
+  background: rgba(9, 9, 11, 0.82);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-align: center;
 }
 
 .qstyle-stage__empty {
@@ -391,6 +397,33 @@ function onKeyInput() {
   line-height: 1.7;
 }
 
+.qstyle-spec {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.qstyle-spec > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.qstyle-spec dt {
+  color: var(--text-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.qstyle-spec dd {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .qstyle-actions {
   display: flex;
   gap: 8px;
@@ -439,79 +472,11 @@ function onKeyInput() {
   transform: none;
 }
 
-/* ---------- Key 输入位 ---------- */
-
-.key-row {
+.qstyle-foot {
   margin-top: auto;
   padding-top: 12px;
-}
-
-.key-row__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.key-row__label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-size: 10px;
-}
-
-.key-row__state {
   color: var(--text-dim);
   font-size: 9.5px;
-  letter-spacing: 0.02em;
-}
-
-.key-row.is-on .key-row__state {
-  color: var(--brand-strong);
-}
-
-.key-row__input {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-1);
-  transition: border-color 0.2s ease;
-}
-
-.key-row__input:focus-within {
-  border-color: var(--brand-border);
-}
-
-.key-row__input input {
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 10.5px;
-}
-
-.key-row__input input::placeholder {
-  color: var(--text-dim);
-}
-
-.key-row__save,
-.key-row__clear {
-  flex-shrink: 0;
-  padding: 2px 6px;
-  color: var(--text-muted);
-  font-size: 9.5px;
-  transition: color 0.2s ease;
-}
-
-.key-row__save:hover,
-.key-row__clear:hover {
-  color: var(--brand-strong);
+  line-height: 1.6;
 }
 </style>
