@@ -16,7 +16,7 @@ import { ApiError } from '@/api/error'
 export type ModelingPhase = 'idle' | ModelingStatus
 
 interface UseModelingTaskOptions {
-    /** 轮询间隔（毫秒） */
+  /** 轮询间隔（毫秒） */
   interval?: number
   /** 最长等待时间，超时判定失败 */
   maxWait?: number

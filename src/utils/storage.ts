@@ -2,7 +2,8 @@
 
 export const STORAGE_KEYS = {
   cart: 'cw.cart.v1',
-  token: 'token',
+  /** 登录 token：命名空间化避免与同源其他应用冲突 */
+  token: 'cw.auth.token.v1',
   guideSeen: 'cw.custom-guide.seen',
 } as const
 

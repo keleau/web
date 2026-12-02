@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ArrowRight, Check, FolderOpened, Picture } from '@element-plus/icons-vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ArrowRight, FolderOpened, Picture } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { useRoute } from 'vue-router'
 import ReferenceUploader from '@/components/custom/ReferenceUploader.vue'
 import ModelFileUploader from '@/components/custom/ModelFileUploader.vue'
@@ -9,12 +9,15 @@ import UploadModeSwitch from '@/components/custom/UploadModeSwitch.vue'
 import ReliefPreview from '@/components/custom/ReliefPreview.vue'
 import QstyleCard from '@/components/custom/QstyleCard.vue'
 import ModelGenerateDialog from '@/components/custom/ModelGenerateDialog.vue'
-import NoteAttachmentUploader from '@/components/custom/NoteAttachmentUploader.vue'
+import UploadGuideDialog from '@/components/custom/UploadGuideDialog.vue'
+import ModelingOverlay from '@/components/custom/ModelingOverlay.vue'
+import OrderDialog from '@/components/custom/OrderDialog.vue'
 import { isMockMode, submitCustomOrder, uploadModelFile, uploadReferenceImage } from '@/api/custom'
 import { useCustomFlow } from '@/composables/useCustomFlow'
 import { useModelUpload } from '@/composables/useModelUpload'
 import { getProductById } from '@/services/catalog'
 import type { ReferenceFile } from '@/types/upload'
+import type { OrderDraft, OrderModelFileSummary } from '@/types/order'
 import {
   MODEL_ARCHIVE_LABEL,
   MODEL_FILE_FORMAT_LABEL,
@@ -27,9 +30,6 @@ const ModelViewer = defineAsyncComponent(() => import('@/components/store/ModelV
 const LocalModelViewer = defineAsyncComponent(
   () => import('@/components/custom/LocalModelViewer.vue'),
 )
-
-const GUIDE_PHOTO = '/images/custom/reference-photo.jpg'
-const GUIDE_MODEL = '/images/custom/reference-model.jpg'
 
 const route = useRoute()
 
@@ -160,86 +160,32 @@ function markGuideSeen() {
   writeStorage(STORAGE_KEYS.guideSeen, true)
 }
 
-function dismissGuide() {
-  markGuideSeen()
-  guideVisible.value = false
-}
-
-function startUpload() {
-  dismissGuide()
-  void nextTick(() => uploaderRef.value?.openPicker())
-}
-
 function openGuide() {
   guideVisible.value = true
 }
 
-/* ---------------- 生成订单 ---------------- */
+function startUpload() {
+  void nextTick(() => uploaderRef.value?.openPicker())
+}
+
+/* ---------------- 下单 ---------------- */
 
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const orderId = ref('')
 const orderNo = ref('')
-const formRef = ref<FormInstance>()
-const form = reactive({
-  name: '',
-  phone: '',
-  address: '',
-  note: '',
-})
 
-/* ---------------- 尺寸 ---------------- */
-
-/** 常用成品尺寸；CUSTOM 表示自己填 */
-const SIZE_OPTIONS = ['7cm', '8cm', '10cm', '12cm', '15cm'] as const
-const SIZE_CUSTOM = 'custom'
-const DEFAULT_SIZE: string = SIZE_OPTIONS[0]
-
-const sizeChoice = ref<string>(DEFAULT_SIZE)
-/** 自定义尺寸只存数字，单位由前端统一补 cm */
-const customSize = ref('')
-
-const isCustomSize = computed(() => sizeChoice.value === SIZE_CUSTOM)
-
-/** 最终提交的尺寸文案；自定义未填时为空，用于拦截提交 */
-const finalSize = computed(() => {
-  if (!isCustomSize.value) return sizeChoice.value
-  const value = Number(customSize.value)
-  if (!customSize.value || !Number.isFinite(value) || value <= 0) return ''
-  return `${value}cm`
-})
-
-function selectSize(value: string) {
-  sizeChoice.value = value
-}
-
-/** 只允许数字和一个小数点，避免粘进 “18cm” 后拼成 18cmcm */
-function onCustomSizeInput(raw: string) {
-  const cleaned = raw.replace(/[^\d.]/g, '').replace(/^(\d*\.\d*).*$/, '$1')
-  customSize.value = cleaned.slice(0, 5)
-}
-
-/* ---------------- 备注附件 ---------------- */
-
-const attachments = ref<ReferenceFile[]>([])
-const readyAttachments = computed(() =>
-  attachments.value.filter((item) => item.status === 'done' && item.referenceId),
-)
-const attachmentUploading = computed(
-  () => attachments.value.filter((item) => item.status === 'uploading').length,
-)
-const attachmentFailed = computed(
-  () => attachments.value.filter((item) => item.status === 'error').length,
+/** 下单弹窗需要展示的成功态；orderId 为空时表示尚未成功 */
+const orderSuccess = computed(() =>
+  orderId.value ? { orderId: orderId.value, orderNo: orderNo.value } : null,
 )
 
-const rules: FormRules = {
-  name: [{ required: true, message: '请填写联系人', trigger: 'blur' }],
-  phone: [
-    { required: true, message: '请填写手机号', trigger: 'blur' },
-    { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' },
-  ],
-  address: [{ required: true, message: '请填写收货地址', trigger: 'blur' }],
-}
+/** 下单弹窗里「模型模式」的摘要信息 */
+const modelFileSummary = computed<OrderModelFileSummary>(() => ({
+  name: modelPrimaryFile.value?.file.name,
+  count: modelCount.value,
+  totalSize: modelTotalSize.value,
+}))
 
 function openDialog() {
   if (mode.value === 'photo') {
@@ -275,32 +221,8 @@ function openDialog() {
   dialogVisible.value = true
 }
 
-async function handleSubmit() {
-  if (!formRef.value) return
-
-  if (!finalSize.value) {
-    ElMessage.warning(isCustomSize.value ? '请填写成品尺寸，如 18cm' : '请选择尺寸')
-    return
-  }
-
-  const customValue = Number(customSize.value)
-  if (isCustomSize.value && (customValue < 3 || customValue > 40)) {
-    ElMessage.warning('自定义尺寸建议在 3–40cm 之间，特殊情况请在备注说明')
-    return
-  }
-
-  if (attachmentUploading.value > 0) {
-    ElMessage.warning('备注图片还在上传，请稍候')
-    return
-  }
-  if (attachmentFailed.value > 0) {
-    ElMessage.warning('有备注图片上传失败，请点击图片重试或移除')
-    return
-  }
-
-  const valid = await formRef.value.validate().catch(() => false)
-  if (!valid) return
-
+/** 下单弹窗已自行完成表单校验，这里补齐参考图/模型文件状态并调接口 */
+async function handleOrderSubmit(draft: OrderDraft) {
   if (!canSubmit.value) {
     ElMessage.warning(
       mode.value === 'photo'
@@ -314,18 +236,14 @@ async function handleSubmit() {
   try {
     const result = await submitCustomOrder({
       productId: product.value?.id,
-      note: form.note.trim() || undefined,
-      size: finalSize.value,
-      attachmentIds: readyAttachments.value.map((item) => item.referenceId!),
+      note: draft.note,
+      size: draft.size,
+      attachmentIds: draft.attachmentIds,
       uploadMode: mode.value,
       referenceIds:
         mode.value === 'photo' ? readyReferences.value.map((item) => item.referenceId!) : [],
       modelFileIds: mode.value === 'model' ? modelFileIds.value : undefined,
-      customer: {
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        address: form.address.trim(),
-      },
+      customer: draft.customer,
     })
     orderId.value = result.orderId
     orderNo.value = result.orderNo
@@ -337,18 +255,10 @@ async function handleSubmit() {
   }
 }
 
-function handleClosed() {
+function handleOrderClosed() {
   if (!orderId.value) return
   orderId.value = ''
   orderNo.value = ''
-  // 表单在订单成功时已被卸载，这里直接重置数据源
-  form.name = ''
-  form.phone = ''
-  form.address = ''
-  form.note = ''
-  sizeChoice.value = DEFAULT_SIZE
-  customSize.value = ''
-  attachments.value = []
   resetFlow()
   uploaderRef.value?.reset()
   resetModelUpload()
@@ -463,17 +373,13 @@ function handleClosed() {
             <p>上传照片后替换为你的作品</p>
           </div>
 
-          <span v-if="modelingModelUrl" class="custom-preview__tag">
-            3D 模型 · 拖拽查看
-          </span>
+          <span v-if="modelingModelUrl" class="custom-preview__tag">3D 模型 · 拖拽查看</span>
           <span v-else-if="previewSrc" class="custom-preview__tag is-muted">
             {{ modelingBusy ? '正在生成 3D 模型…' : '本地浮雕预览' }}
           </span>
         </div>
 
-        <p v-if="product" class="custom-preview__product">
-          基于「{{ product.title }}」定制
-        </p>
+        <p v-if="product" class="custom-preview__product">基于「{{ product.title }}」定制</p>
 
         <button
           class="btn btn--primary custom-card__cta"
@@ -606,239 +512,26 @@ function handleClosed() {
       @confirm="confirmModelGenerate"
     />
 
-    <el-dialog
+    <UploadGuideDialog
       v-model="guideVisible"
-      width="min(560px, 92vw)"
-      align-center
-      class="custom-dialog guide-dialog"
+      @upload="startUpload"
       @closed="markGuideSeen"
-    >
-      <template #header>
-        <div class="custom-dialog__head">
-          <span class="custom-dialog__eyebrow">Bespoke — 提示</span>
-          <h2>上传参考图片</h2>
-        </div>
-      </template>
+    />
 
-      <div class="guide">
-        <div class="guide__upload">
-          <span class="guide__formats" aria-hidden="true">
-            <i>PNG</i>
-            <i>JPG</i>
-            <i>WebP</i>
-            <b>＋</b>
-          </span>
-          <p>拖拽图片或点击此处选择图片</p>
-          <small>支持 JPG / PNG / WEBP，单张不超过 10MB</small>
-        </div>
-
-        <div class="guide__example">
-          <div class="guide__pair">
-            <figure>
-              <img :src="GUIDE_PHOTO" alt="参考照片示例" />
-              <figcaption>参考照片</figcaption>
-            </figure>
-            <span class="guide__arrow" aria-hidden="true">→</span>
-            <figure>
-              <img :src="GUIDE_MODEL" alt="生成模型示例" />
-              <figcaption>生成模型</figcaption>
-            </figure>
-          </div>
-          <p>需要上传你的特征参考图片，才可生成对应模型。</p>
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="custom-dialog__footer">
-          <button class="btn btn--ghost" type="button" @click="dismissGuide">
-            知道了
-          </button>
-          <button class="btn btn--primary" type="button" @click="startUpload">
-            去上传
-            <el-icon :size="14"><ArrowRight /></el-icon>
-          </button>
-        </div>
-      </template>
-    </el-dialog>
-
-    <el-dialog
+    <OrderDialog
       v-model="dialogVisible"
-      width="min(480px, 92vw)"
-      align-center
-      class="custom-dialog"
-      :close-on-click-modal="false"
-      @closed="handleClosed"
-    >
-      <template #header>
-        <div class="custom-dialog__head">
-          <span class="custom-dialog__eyebrow">{{ orderId ? 'Progress — 订单' : 'Bespoke — 下单' }}</span>
-          <h2>{{ orderId ? '我们已收到你的需求' : '填写收货资料' }}</h2>
-        </div>
-      </template>
+      :mode="mode"
+      :product-title="product?.title"
+      :preview-src="previewSrc"
+      :reference-count="references.length"
+      :model-file="modelFileSummary"
+      :submitting="submitting"
+      :success="orderSuccess"
+      @submit="handleOrderSubmit"
+      @closed="handleOrderClosed"
+    />
 
-      <div v-if="orderId" class="order-done">
-        <span class="order-done__icon">
-          <el-icon :size="20"><Check /></el-icon>
-        </span>
-        <p class="order-done__id">订单号 {{ orderNo || orderId }}</p>
-        <p class="order-done__note">1 个工作日内联系你确认方案与报价。</p>
-      </div>
-
-      <div v-else class="order-form">
-        <div class="order-summary">
-          <template v-if="mode === 'photo'">
-            <img :src="previewSrc" alt="参考图预览" />
-            <div class="order-summary__copy">
-              <p>{{ product?.title || '自定义 3D 浮雕' }}</p>
-              <span>参考图 {{ references.length }} 张 · {{ finalSize || '待选尺寸' }}</span>
-            </div>
-          </template>
-          <template v-else>
-            <span class="order-summary__icon">
-              <el-icon :size="20"><FolderOpened /></el-icon>
-            </span>
-            <div class="order-summary__copy">
-              <p>{{ modelPrimaryFile?.file.name || '自有模型' }}</p>
-              <span>模型文件 {{ modelCount }} 个 · 共 {{ modelTotalSize }} · {{ finalSize || '待选尺寸' }}</span>
-            </div>
-          </template>
-        </div>
-
-        <el-form
-          ref="formRef"
-          :model="form"
-          :rules="rules"
-          label-position="top"
-          @submit.prevent="handleSubmit"
-        >
-          <div class="order-field">
-            <span class="order-field__label">尺寸<i class="order-field__required">*</i></span>
-            <div class="size-chips" role="radiogroup" aria-label="成品尺寸">
-              <button
-                v-for="size in SIZE_OPTIONS"
-                :key="size"
-                class="size-chip"
-                :class="{ 'is-active': sizeChoice === size }"
-                type="button"
-                role="radio"
-                :aria-checked="sizeChoice === size"
-                @click="selectSize(size)"
-              >
-                {{ size }}
-              </button>
-              <button
-                class="size-chip size-chip--custom"
-                :class="{ 'is-active': isCustomSize }"
-                type="button"
-                role="radio"
-                :aria-checked="isCustomSize"
-                @click="selectSize(SIZE_CUSTOM)"
-              >
-                自定义
-              </button>
-            </div>
-
-            <div v-if="isCustomSize" class="size-custom">
-              <el-input
-                :model-value="customSize"
-                class="size-custom__input"
-                placeholder="如 18"
-                maxlength="5"
-                inputmode="decimal"
-                @update:model-value="onCustomSizeInput"
-              >
-                <template #suffix>
-                  <span class="size-custom__unit">cm</span>
-                </template>
-              </el-input>
-              <span class="size-custom__hint">建议 3–40cm，特殊尺寸请在备注说明</span>
-            </div>
-
-            <p v-else class="order-field__hint">尺寸越大，打印耗材与工期越长，最终以工坊报价为准。</p>
-          </div>
-
-          <div class="order-form__row">
-            <el-form-item label="联系人" prop="name">
-              <el-input v-model="form.name" maxlength="20" placeholder="怎么称呼你" />
-            </el-form-item>
-            <el-form-item label="手机号" prop="phone">
-              <el-input v-model="form.phone" maxlength="11" placeholder="11 位手机号" />
-            </el-form-item>
-          </div>
-
-          <el-form-item label="收货地址" prop="address">
-            <el-input
-              v-model="form.address"
-              type="textarea"
-              :rows="2"
-              maxlength="120"
-              placeholder="省 / 市 / 区 / 详细地址"
-            />
-          </el-form-item>
-
-          <el-form-item label="备注（选填）" prop="note">
-            <el-input
-              v-model="form.note"
-              type="textarea"
-              :rows="2"
-              maxlength="200"
-              placeholder="颜色、细节或特殊要求，例如保留胡须与项圈"
-            />
-            <div class="order-note-attach">
-              <NoteAttachmentUploader
-                v-model="attachments"
-                :max="3"
-                :max-size="10"
-                :uploader="uploadReferenceImage"
-              />
-            </div>
-          </el-form-item>
-        </el-form>
-      </div>
-
-      <template #footer>
-        <div class="custom-dialog__footer">
-          <template v-if="orderId">
-            <button class="btn btn--primary" type="button" @click="dialogVisible = false">
-              完成
-            </button>
-          </template>
-          <template v-else>
-            <button class="btn btn--ghost" type="button" @click="dialogVisible = false">
-              取消
-            </button>
-            <button
-              class="btn btn--primary"
-              type="button"
-              :disabled="submitting"
-              @click="handleSubmit"
-            >
-              {{ submitting ? '提交中…' : '提交订单' }}
-            </button>
-          </template>
-        </div>
-      </template>
-    </el-dialog>
-
-    <Transition name="modeling">
-      <div
-        v-if="modelingBusy"
-        class="modeling"
-        role="status"
-        aria-live="polite"
-        aria-busy="true"
-      >
-        <div class="modeling__panel">
-          <span class="modeling__spinner" aria-hidden="true"></span>
-          <h2>正在生成 3D 模型</h2>
-          <p>正在分析参考图并构建浮雕模型</p>
-          <div class="modeling__bar">
-            <i :style="{ width: `${modelingProgress}%` }"></i>
-          </div>
-          <span class="modeling__percent">{{ modelingProgress }}%</span>
-        </div>
-      </div>
-    </Transition>
+    <ModelingOverlay :visible="modelingBusy" :progress="modelingProgress" />
   </div>
 </template>
 
@@ -1160,515 +853,6 @@ function handleClosed() {
   font-size: 10.5px;
 }
 
-/* ---------- 上传提示弹窗 ---------- */
-
-.guide {
-  display: grid;
-  gap: 12px;
-}
-
-.guide__upload {
-  display: flex;
-  min-height: 180px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 16px;
-  border: 1px dashed var(--hairline-strong);
-  text-align: center;
-}
-
-.guide__formats {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-  transform: rotate(-4deg);
-}
-
-.guide__formats i {
-  position: relative;
-  display: inline-flex;
-  width: 30px;
-  height: 37px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  background: linear-gradient(150deg, #3b3b42, #26262c);
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 8px;
-  font-style: normal;
-  font-weight: 700;
-  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
-}
-
-.guide__formats i:nth-child(1) {
-  transform: rotate(-8deg) translateY(2px);
-}
-
-.guide__formats i:nth-child(2) {
-  transform: translateY(-3px);
-}
-
-.guide__formats i:nth-child(3) {
-  transform: rotate(8deg) translateY(2px);
-}
-
-.guide__formats b {
-  display: inline-flex;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  margin-left: 2px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 50%;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.guide__upload p {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.guide__upload small {
-  color: var(--text-dim);
-  font-size: 10px;
-  line-height: 1.6;
-}
-
-.guide__example {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-1);
-}
-
-.guide__pair {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.guide__pair figure {
-  position: relative;
-  flex: 1;
-  overflow: hidden;
-  min-width: 0;
-  aspect-ratio: 1 / 1;
-  border: 1px solid var(--hairline);
-  border-radius: 6px;
-  background: #ece7dc;
-}
-
-.guide__pair img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.guide__pair figcaption {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
-  background: rgba(9, 9, 11, 0.72);
-  color: rgba(255, 255, 255, 0.82);
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  backdrop-filter: blur(6px);
-}
-
-.guide__arrow {
-  flex-shrink: 0;
-  color: var(--text-dim);
-  font-size: 14px;
-}
-
-.guide__example p {
-  color: var(--text-muted);
-  font-size: 10.5px;
-  line-height: 1.65;
-}
-
-@media (min-width: 560px) {
-  .guide {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  }
-}
-
-/* ---------- 下单弹窗 ---------- */
-
-:global(.el-dialog.custom-dialog) {
-  display: flex;
-  max-height: calc(100vh - 44px);
-  flex-direction: column;
-}
-
-:global(.custom-dialog) {
-  --el-dialog-bg-color: #121215;
-  --el-dialog-padding-primary: 22px;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-}
-
-:global(.custom-dialog .el-dialog__header),
-:global(.custom-dialog .el-dialog__footer) {
-  flex-shrink: 0;
-}
-
-:global(.custom-dialog .el-dialog__body) {
-  min-height: 0;
-  overflow-y: auto;
-}
-
-:global(.custom-dialog .el-dialog__header) {
-  margin-right: 0;
-}
-
-:global(.custom-dialog .el-dialog__headerbtn) {
-  top: 12px;
-  right: 12px;
-}
-
-:global(.custom-dialog .btn:disabled) {
-  box-shadow: none;
-  cursor: not-allowed;
-  opacity: 0.45;
-  transform: none;
-}
-
-.custom-dialog__head h2 {
-  margin-top: 4px;
-  color: var(--text-primary);
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -0.03em;
-}
-
-.custom-dialog__eyebrow {
-  color: var(--sand);
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.order-summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 16px;
-  padding: 10px;
-  border: 1px solid var(--hairline);
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.order-summary img {
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  border: 1px solid var(--hairline);
-  object-fit: cover;
-}
-
-.order-summary__icon {
-  display: inline-flex;
-  width: 44px;
-  height: 44px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--hairline);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--sand);
-}
-
-.order-summary__copy {
-  min-width: 0;
-}
-
-.order-summary__copy p {
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.order-summary__copy span {
-  color: var(--text-dim);
-  font-size: 10.5px;
-}
-
-.order-form__row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-/* 尺寸选择 */
-
-.order-field {
-  margin-bottom: 14px;
-}
-
-.order-field__label {
-  display: block;
-  padding-bottom: 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.order-field__required {
-  margin-left: 3px;
-  color: #ff8a8a;
-  font-style: normal;
-}
-
-.size-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.size-chip {
-  min-width: 62px;
-  height: 34px;
-  padding: 0 14px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  transition:
-    border-color 0.2s ease,
-    color 0.2s ease,
-    background 0.2s ease;
-}
-
-.size-chip:hover {
-  border-color: var(--brand-border);
-  color: var(--text-primary);
-}
-
-.size-chip.is-active {
-  border-color: var(--brand);
-  background: var(--brand-soft);
-  color: var(--brand-strong);
-}
-
-.size-chip--custom {
-  min-width: 74px;
-}
-
-.size-custom {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 9px;
-}
-
-.size-custom__input {
-  width: 168px;
-}
-
-.size-custom__input :deep(.el-input__wrapper) {
-  background: var(--surface-1);
-  box-shadow: 0 0 0 1px var(--brand-border) inset;
-}
-
-.size-custom__unit {
-  color: var(--text-dim);
-  font-size: 10.5px;
-}
-
-.size-custom__hint {
-  color: var(--text-dim);
-  font-size: 9.5px;
-  line-height: 1.6;
-}
-
-.order-field__hint {
-  margin-top: 7px;
-  color: var(--text-dim);
-  font-size: 9.5px;
-  line-height: 1.6;
-}
-
-.order-note-attach {
-  width: 100%;
-  margin-top: 10px;
-}
-
-.order-form :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
-
-.order-form :deep(.el-form-item__label) {
-  padding-bottom: 4px;
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.order-form :deep(.el-input__wrapper),
-.order-form :deep(.el-textarea__inner) {
-  background: var(--surface-1);
-  box-shadow: 0 0 0 1px var(--hairline) inset;
-}
-
-.order-form :deep(.el-input__wrapper.is-focus),
-.order-form :deep(.el-textarea__inner:focus) {
-  box-shadow: 0 0 0 1px var(--brand-border) inset;
-}
-
-.custom-dialog__footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.custom-dialog__footer .btn {
-  height: 40px;
-  padding: 0 20px;
-  font-size: 12.5px;
-}
-
-.order-done {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0 14px;
-  text-align: center;
-}
-
-.order-done__icon {
-  display: inline-flex;
-  width: 44px;
-  height: 44px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--brand-border);
-  border-radius: 50%;
-  background: var(--brand-soft);
-  color: var(--brand-strong);
-}
-
-.order-done__id {
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.order-done__note {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-/* ---------- 建模等待遮罩 ---------- */
-
-.modeling {
-  position: fixed;
-  inset: 0;
-  z-index: 3000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(5, 5, 8, 0.8);
-  backdrop-filter: blur(10px);
-}
-
-.modeling__panel {
-  display: flex;
-  width: min(360px, 88vw);
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 30px 28px;
-  border: 1px solid var(--hairline);
-  border-radius: 16px;
-  background: #101013;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
-  text-align: center;
-}
-
-.modeling__spinner {
-  width: 36px;
-  height: 36px;
-  border: 2px solid rgba(255, 255, 255, 0.12);
-  border-top-color: var(--brand);
-  border-radius: 50%;
-  animation: modeling-spin 0.8s linear infinite;
-}
-
-@keyframes modeling-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.modeling__panel h2 {
-  color: var(--text-primary);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.modeling__panel p {
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-.modeling__bar {
-  width: 100%;
-  height: 3px;
-  margin-top: 8px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.modeling__bar i {
-  display: block;
-  height: 100%;
-  background: var(--brand);
-  transition: width 0.2s ease;
-}
-
-.modeling__percent {
-  color: var(--text-dim);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.08em;
-}
-
-.modeling-enter-active,
-.modeling-leave-active {
-  transition: opacity 0.25s ease;
-}
-
-.modeling-enter-from,
-.modeling-leave-to {
-  opacity: 0;
-}
-
 /* 平板：参考图 + Q 版并排，3D 通栏 */
 @media (min-width: 760px) {
   .custom-layout {
@@ -1728,13 +912,6 @@ function handleClosed() {
     height: auto;
     min-height: 300px;
     flex: 1;
-  }
-}
-
-@media (max-width: 520px) {
-  .order-form__row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
   }
 }
 </style>

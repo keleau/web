@@ -1,4 +1,9 @@
-/** 社区画廊接口 */
+/**
+ * 社区画廊接口。
+ *
+ * 预留：社区模块暂未接后端，页面经 services/community 读本地数据；
+ * 后端就绪后由 services 切换调用本模块。
+ */
 import { http } from './request'
 import type { PageQuery, PageResult } from '@/types/api'
 import type { CommunityCategory, CommunityItem } from '@/types/community'

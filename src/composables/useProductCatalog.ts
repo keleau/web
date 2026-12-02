@@ -12,15 +12,6 @@ import type {
   ViewMode,
 } from '@/types/catalog'
 
-/** 兼容旧的类型引用路径；新代码请直接从 @/types/catalog 引入 */
-export type {
-  AvailabilityFilter,
-  CatalogEntry,
-  PriceBand,
-  SortKey,
-  ViewMode,
-} from '@/types/catalog'
-
 const priceMatchers: Record<Exclude<PriceBand, 'all'>, (price: number) => boolean> = {
   'under-500': (price) => price < 500,
   '500-1000': (price) => price >= 500 && price <= 1000,

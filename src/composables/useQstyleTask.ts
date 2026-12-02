@@ -142,7 +142,6 @@ export function useQstyleTask(options: UseQstyleTaskOptions = {}) {
     if (previousTaskId) void cancelQstyleTask(previousTaskId).catch(() => {})
 
     const token = ++requestToken
-    clearTimer()
     lastSource = source
     resetState()
     startedAt = Date.now()
