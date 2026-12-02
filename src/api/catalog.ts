@@ -1,5 +1,5 @@
 /**
- * 商品相关接口（与 docs/03-后端接口与功能文档.md 对应）
+ * 商品相关接口（与 docs/backend/01-后端接口与功能文档.md 对应）
  * 路径均相对于 VITE_API_BASE_URL，默认 /api。
  */
 import { http } from './request'

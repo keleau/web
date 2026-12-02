@@ -2,7 +2,7 @@
  * 定制服务接口：参考图上传 → 建模任务 → 提交定制订单。
  *
  * 默认走 mock（VITE_USE_MOCK 未设为 'false' 时开启），便于无后端联调。
- * 接口路径与 docs/03-后端接口与功能文档.md 保持一致。
+ * 接口路径与 docs/backend/01-后端接口与功能文档.md 保持一致。
  */
 import { http } from './request'
 import { ApiError } from './error'

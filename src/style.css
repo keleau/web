@@ -319,3 +319,62 @@ html.dark {
   background: #141417;
   border-color: var(--hairline);
 }
+
+/* ---------- 定制流程共用弹窗外观 ---------- */
+/* 下单弹窗、上传说明弹窗、3D 生成弹窗共用这一套外观，
+   由各子组件通过 class="custom-dialog" 复用，避免在组件里重复定义 */
+
+.el-dialog.custom-dialog {
+  display: flex;
+  max-height: calc(100vh - 44px);
+  flex-direction: column;
+}
+
+.custom-dialog {
+  --el-dialog-bg-color: #121215;
+  --el-dialog-padding-primary: 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+}
+
+.custom-dialog .el-dialog__header,
+.custom-dialog .el-dialog__footer {
+  flex-shrink: 0;
+}
+
+.custom-dialog .el-dialog__body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.custom-dialog .el-dialog__header {
+  margin-right: 0;
+}
+
+.custom-dialog .el-dialog__headerbtn {
+  top: 12px;
+  right: 12px;
+}
+
+.custom-dialog .btn:disabled {
+  box-shadow: none;
+  cursor: not-allowed;
+  opacity: 0.45;
+  transform: none;
+}
+
+.custom-dialog__head h2 {
+  margin-top: 4px;
+  color: var(--text-primary);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.custom-dialog__eyebrow {
+  color: var(--sand);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
